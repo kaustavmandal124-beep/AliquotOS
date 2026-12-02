@@ -9,8 +9,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
 
-DB_MODE = os.getenv("DB_MODE", "sqlite").lower()
-if DB_MODE = "gdrive-sqlite"
+DB_MODE = "gdrive-sqlite"
 SQLITE_PATH = os.getenv("SQLITE_PATH", "biosync_local.db")
 DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
