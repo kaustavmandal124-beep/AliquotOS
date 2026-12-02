@@ -1,4 +1,4 @@
-import sys
+﻿import sys
 import os
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -30,11 +30,17 @@ st.set_page_config(
     page_title="AliquotOS | PlasmaDtect LIMS, ELN & Clinical Ops",
     page_icon="🧬",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 apply_plasmadtect_theme()
 init_db()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_vault_status():
+    return MultiAccountVaultRouter.check_vault_status()
+
 
 # 1. MANDATORY LOGIN GATE
 current_user = render_login_gate()
@@ -80,11 +86,12 @@ with st.sidebar:
         )
         st.session_state.pop("authenticated_user", None)
         st.session_state.pop("login_logged", None)
+        st.session_state.pop("_awake_bound", None)
         st.rerun()
 
     st.divider()
     st.subheader("3-Account Segregated Vaults")
-    for v_name, info in MultiAccountVaultRouter.check_vault_status().items():
+    for v_name, info in _cached_vault_status().items():
         badge = "🟢" if info["connected"] else "🟡"
         st.markdown(
             f"{badge} **{v_name}** (`{info['email']}`)<br><small>{info['mode']}</small>",
@@ -98,35 +105,46 @@ with st.sidebar:
 
 # 3. MAIN WORKSPACE
 render_opening_banner()
-keep_session_awake()
+
+if not st.session_state.get("_awake_bound"):
+    keep_session_awake()
+    st.session_state["_awake_bound"] = True
 
 # Auto-trigger Goals & Reminders pop-up window once right after sign-in
 if st.session_state.pop("show_startup_popup", False):
     show_goals_reminders_popup(current_user)
 
-t_clin, t_reg, t_eln, t_mol, t_cal, t_ai, t_audit = st.tabs([
-    "🏥 Clinical Intake & QC",
+MODULES = [
+    "🩸 Clinical Intake & QC",
     "🧪 Registry & Freezer Inventory",
     "📓 Electronic Lab Notebook",
     "🧬 Molecular Biology Suite",
     "📅 Team Calendar & Goals",
     "📊 Insights & AI Agents",
     "🛡️ Operator Audit Log",
-])
+]
 
-with t_clin:
+active_module = st.radio(
+    "Workspace Module",
+    MODULES,
+    horizontal=True,
+    label_visibility="collapsed",
+)
+st.divider()
+
+if active_module == "🩸 Clinical Intake & QC":
     render_clinical_intake_tab(current_user)
-with t_reg:
+elif active_module == "🧪 Registry & Freezer Inventory":
     render_registry_tab(current_user)
-with t_eln:
+elif active_module == "📓 Electronic Lab Notebook":
     render_eln_tab(current_user)
-with t_mol:
+elif active_module == "🧬 Molecular Biology Suite":
     render_molbio_tab(current_user)
-with t_cal:
+elif active_module == "📅 Team Calendar & Goals":
     render_calendar_tab(current_user)
-with t_ai:
+elif active_module == "📊 Insights & AI Agents":
     render_insights_tab(current_user)
-with t_audit:
+elif active_module == "🛡️ Operator Audit Log":
     st.header("AliquotOS — Operator Activity & Change Audit Log")
     st.caption("Automatically synced to Account #3: OPS Vault (`grantsplasmadtect@gmail.com`)")
     if st.button("Record Manual Bench Checkpoint Note"):
