@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+.env
+credentials/
+.temp/
+*.db
+make_secrets.py
+secrets_to_paste.txt
+
+.pip_cache/

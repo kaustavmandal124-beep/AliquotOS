@@ -1,0 +1,13 @@
+streamlit
+sqlalchemy
+python-dotenv
+pandas
+plotly
+biopython
+dna_features_viewer
+matplotlib
+fpdf2
+requests
+google-auth
+google-api-python-client
+gspread

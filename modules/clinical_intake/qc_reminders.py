@@ -1,0 +1,62 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime
+from database.models import SessionLocal, ClinicalIntakeRecord
+from storage_router.vault_router import MultiAccountVaultRouter
+
+
+def render_qc_reminders(current_user: dict):
+    st.subheader("Deficiency Audit & Associate Reminder Queue")
+    db = SessionLocal()
+    records = db.query(ClinicalIntakeRecord).order_by(ClinicalIntakeRecord.created_at.desc()).all()
+
+    if not records:
+        st.info("No clinical intake records logged yet.")
+        db.close()
+        return
+
+    rows = []
+    for r in records:
+        labs = (r.aliquot_grid or {}).get("_baseline_lab_values", {})
+        rows.append({
+            "Anon ID": r.patient_anon_id,
+            "Patient Name": r.patient_name if current_user["role"] != "Viewer" else "***MASKED***",
+            "Cohort": r.cohort,
+            "Isolation Date": labs.get("plasma_isolation_date", "-"),
+            "Vol (mL)": r.blood_volume_ml,
+            "CEA": labs.get("CEA", {}).get("value") or "-",
+            "CA 19-9": labs.get("CA 19-9", {}).get("value") or "-",
+            "Collected By": r.collected_by,
+            "Associate Email": r.logged_by_email,
+            "QC Status": r.qc_status,
+            "Missing / Flagged Details": r.missing_fields_summary,
+            "Reminders Sent": r.reminder_count
+        })
+    st.dataframe(pd.DataFrame(rows), use_container_width=True)
+
+    flagged = [r for r in records if r.qc_status == "Incomplete_Flagged"]
+    if flagged:
+        st.warning(f"{len(flagged)} record(s) have incomplete baseline inclusion/exclusion criteria.")
+        selected_flag = st.selectbox(
+            "Select Flagged Record to Trigger Associate Email Reminder",
+            [f"{r.patient_anon_id} ({r.logged_by_email})" for r in flagged]
+        )
+        if st.button("Send Escalation Reminder Email Now"):
+            target_id = selected_flag.split(" (")[0]
+            rec = db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=target_id).first()
+            if rec:
+                subj = f"[BioSync QC Alert] Missing Baseline Data for {rec.patient_anon_id}"
+                body = (
+                    f"Hello,\n\nRecord {rec.patient_anon_id} ({rec.cohort} cohort) logged by {rec.logged_by_email} "
+                    f"(Blood drawn: {rec.blood_volume_ml} mL by {rec.collected_by}) is missing required baseline items:\n\n"
+                    f"{rec.missing_fields_summary}\n\nPlease update the record in BioSync Clinical Intake."
+                )
+                sent, msg = MultiAccountVaultRouter.send_reminder_email(rec.logged_by_email, subj, body)
+                rec.reminder_count += 1
+                rec.last_reminder_sent_at = datetime.utcnow()
+                db.commit()
+                if sent:
+                    st.success(f"Reminder #{rec.reminder_count} emailed! ({msg})")
+                else:
+                    st.warning(f"Reminder #{rec.reminder_count} logged in DB. ({msg})")
+    db.close()

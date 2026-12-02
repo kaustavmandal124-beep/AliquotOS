@@ -1,0 +1,145 @@
+import sys
+import os
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import streamlit as st
+import pandas as pd
+from database.models import init_db, DB_MODE
+from storage_router.vault_router import MultiAccountVaultRouter
+from app.ui_branding import (
+    COMPANY_LOGO_PATH,
+    CREATOR_LOGO_PATH,
+    apply_plasmadtect_theme,
+    render_opening_banner,
+    render_login_gate,
+    show_goals_reminders_popup,
+    keep_session_awake,
+)
+from app.audit_logger import log_activity, get_recent_logs
+from modules.clinical_intake.router import render_clinical_intake_tab
+from modules.registry_lims.router import render_registry_tab
+from modules.eln.router import render_eln_tab
+from modules.molbio.router import render_molbio_tab
+from modules.calendar_goals.router import render_calendar_tab
+from modules.ai_agents.router import render_insights_tab
+
+st.set_page_config(
+    page_title="AliquotOS | PlasmaDtect LIMS, ELN & Clinical Ops",
+    page_icon="🧬",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+apply_plasmadtect_theme()
+init_db()
+
+# 1. MANDATORY LOGIN GATE
+current_user = render_login_gate()
+if not current_user:
+    st.stop()
+
+# Log session sign-in once per session to OPS Vault (least-burdened Drive)
+if not st.session_state.get("login_logged"):
+    log_activity(
+        current_user,
+        action_type="LOGIN",
+        module_name="Auth_Gate",
+        details=f"{current_user['name']} ({current_user['title']}) signed into AliquotOS.",
+        sync_drive=True,
+    )
+    st.session_state["login_logged"] = True
+
+# 2. AUTHENTICATED SIDEBAR
+with st.sidebar:
+    if os.path.exists(COMPANY_LOGO_PATH):
+        st.image(COMPANY_LOGO_PATH, use_container_width=True)
+    st.markdown("### AliquotOS — PlasmaDtect")
+    st.caption(f"Engine: `{DB_MODE.upper()}` | Audit Sync: OPS Drive")
+
+    st.subheader("Signed-In Operator")
+    st.markdown(
+        f"**{current_user['name']}**<br>"
+        f"<small>{current_user['title']}</small><br>"
+        f"<small>Role: `{current_user['role']}` | `{current_user['email']}`</small>",
+        unsafe_allow_html=True,
+    )
+
+    if st.button("🔔 Open Goals & Reminders Pop-Up", use_container_width=True):
+        show_goals_reminders_popup(current_user)
+
+    if st.button("Sign Out / Switch Operator", use_container_width=True):
+        log_activity(
+            current_user,
+            action_type="LOGOUT",
+            module_name="Auth_Gate",
+            details=f"{current_user['name']} signed out of AliquotOS.",
+            sync_drive=True,
+        )
+        st.session_state.pop("authenticated_user", None)
+        st.session_state.pop("login_logged", None)
+        st.rerun()
+
+    st.divider()
+    st.subheader("3-Account Segregated Vaults")
+    for v_name, info in MultiAccountVaultRouter.check_vault_status().items():
+        badge = "🟢" if info["connected"] else "🟡"
+        st.markdown(
+            f"{badge} **{v_name}** (`{info['email']}`)<br><small>{info['mode']}</small>",
+            unsafe_allow_html=True,
+        )
+
+    st.divider()
+    if os.path.exists(CREATOR_LOGO_PATH):
+        st.image(CREATOR_LOGO_PATH, width=76)
+    st.caption("Platform Architect: Kaustav Mandal (Associate Scientist)")
+
+# 3. MAIN WORKSPACE
+render_opening_banner()
+keep_session_awake()
+
+# Auto-trigger Goals & Reminders pop-up window once right after sign-in
+if st.session_state.pop("show_startup_popup", False):
+    show_goals_reminders_popup(current_user)
+
+t_clin, t_reg, t_eln, t_mol, t_cal, t_ai, t_audit = st.tabs([
+    "🏥 Clinical Intake & QC",
+    "🧪 Registry & Freezer Inventory",
+    "📓 Electronic Lab Notebook",
+    "🧬 Molecular Biology Suite",
+    "📅 Team Calendar & Goals",
+    "📊 Insights & AI Agents",
+    "🛡️ Operator Audit Log",
+])
+
+with t_clin:
+    render_clinical_intake_tab(current_user)
+with t_reg:
+    render_registry_tab(current_user)
+with t_eln:
+    render_eln_tab(current_user)
+with t_mol:
+    render_molbio_tab(current_user)
+with t_cal:
+    render_calendar_tab(current_user)
+with t_ai:
+    render_insights_tab(current_user)
+with t_audit:
+    st.header("AliquotOS — Operator Activity & Change Audit Log")
+    st.caption("Automatically synced to Account #3: OPS Vault (`grantsplasmadtect@gmail.com`)")
+    if st.button("Record Manual Bench Checkpoint Note"):
+        log_activity(
+            current_user,
+            action_type="CHECKPOINT",
+            module_name="Audit_Log",
+            details="Manual operator session heartbeat verified.",
+            sync_drive=True,
+        )
+        st.success("Checkpoint synced to OPS Drive!")
+    logs = get_recent_logs(100)
+    if logs:
+        st.dataframe(pd.DataFrame(logs), use_container_width=True)
+    else:
+        st.info("No audit entries recorded yet.")

@@ -1,0 +1,402 @@
+import os
+import base64
+from datetime import datetime
+import streamlit as st
+import streamlit.components.v1 as components
+from database.models import SessionLocal, CalendarGoalEvent, ClinicalIntakeRecord
+
+ASSETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets"))
+COMPANY_LOGO_PATH = os.path.join(ASSETS_DIR, "plasmadtect_logo.png")
+CREATOR_LOGO_PATH = os.path.join(ASSETS_DIR, "creator_logo.png")
+
+TEAM_ROSTER = [
+    {
+        "name": "Dr. Shalini Datta",
+        "title": "Main PI, Founder & Director",
+        "role": "Admin_PI",
+        "email": "pdtect@gmail.com",
+    },
+    {
+        "name": "Dr. Kankadeb Mishra",
+        "title": "Co-PI, Co-Founder & Director",
+        "role": "Admin_PI",
+        "email": "dtectplasma@gmail.com",
+    },
+    {
+        "name": "Kaustav Mandal",
+        "title": "Associate Scientist (Platform Architect)",
+        "role": "Researcher",
+        "email": "pdtect@gmail.com",
+    },
+    {
+        "name": "Kuntal Mondal",
+        "title": "Associate Scientist",
+        "role": "Researcher",
+        "email": "dtectplasma@gmail.com",
+    },
+    {
+        "name": "Satadha Patra",
+        "title": "Laboratory Operations Associate",
+        "role": "Associate",
+        "email": "grantsplasmadtect@gmail.com",
+    },
+    {
+        "name": "Ipsha Acharya",
+        "title": "Laboratory Operations Associate",
+        "role": "Associate",
+        "email": "grantsplasmadtect@gmail.com",
+    },
+]
+
+
+def _img_to_base64(path: str) -> str:
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode("utf-8")
+    return ""
+
+
+def apply_plasmadtect_theme():
+    """High-contrast White (#FFFFFF), Deep Teal (#0F5C66), and Matte Brick-Red (#A63A32) theme."""
+    st.markdown(
+        """
+        <style>
+        .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+            background-color: #FFFFFF !important;
+            color: #142022 !important;
+        }
+
+        /* Force top-left sidebar expand/collapse arrow and header icons to solid BLACK */
+        [data-testid="stHeader"] button,
+        [data-testid="stHeader"] svg,
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="stExpandSidebarButton"] svg,
+        [data-testid="collapsedControl"],
+        [data-testid="collapsedControl"] button,
+        [data-testid="collapsedControl"] svg,
+        [data-testid="stSidebarCollapseButton"] svg {
+            color: #000000 !important;
+            fill: #000000 !important;
+            stroke: #000000 !important;
+        }
+
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"] button {
+            background-color: #F4F9FA !important;
+            border: 1.5px solid #000000 !important;
+            border-radius: 6px !important;
+        }
+
+        [data-testid="stAppViewContainer"] p,
+        [data-testid="stAppViewContainer"] label,
+        [data-testid="stAppViewContainer"] li,
+        [data-testid="stAppViewContainer"] small,
+        [data-testid="stCaptionContainer"] {
+            color: #142022 !important;
+        }
+
+        /* Explicit white text protection for dark banners */
+        .aliquot-banner-title, .aliquot-banner-sub {
+            color: #FFFFFF !important;
+        }
+
+        [data-testid="stAppViewContainer"] input,
+        [data-testid="stAppViewContainer"] textarea,
+        [data-testid="stAppViewContainer"] select,
+        [data-testid="stAppViewContainer"] div[data-baseweb="select"] > div,
+        [data-testid="stAppViewContainer"] div[data-baseweb="input"] > div {
+            background-color: #FFFFFF !important;
+            color: #142022 !important;
+            border: 1.5px solid #0F5C66 !important;
+        }
+
+        [data-testid="stAppViewContainer"] h1,
+        [data-testid="stAppViewContainer"] h2,
+        [data-testid="stAppViewContainer"] h3,
+        [data-testid="stAppViewContainer"] h4 {
+            color: #0F5C66 !important;
+            font-weight: 700 !important;
+        }
+
+        /* Deep Teal Sidebar */
+        [data-testid="stSidebar"] {
+            background-color: #0F5C66 !important;
+            border-right: 3px solid #A63A32;
+        }
+        [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] span,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] h1,
+        [data-testid="stSidebar"] h2,
+        [data-testid="stSidebar"] h3,
+        [data-testid="stSidebar"] small {
+            color: #FFFFFF !important;
+        }
+        [data-testid="stSidebar"] input,
+        [data-testid="stSidebar"] div[data-baseweb="select"] > div {
+            background-color: #093E45 !important;
+            color: #FFFFFF !important;
+            border: 1px solid #4CA3AE !important;
+        }
+
+        /* Primary Buttons: Matte Brick-Red */
+        .stButton > button[kind="primary"], button[data-testid="baseButton-primary"] {
+            background-color: #A63A32 !important;
+            color: #FFFFFF !important;
+            border: 1px solid #872B24 !important;
+            border-radius: 6px !important;
+            font-weight: 600 !important;
+        }
+        .stButton > button[kind="primary"] p,
+        button[data-testid="baseButton-primary"] p {
+            color: #FFFFFF !important;
+        }
+        .stButton > button[kind="primary"]:hover {
+            background-color: #872B24 !important;
+        }
+
+        /* Secondary Buttons */
+        .stButton > button[kind="secondary"], button[data-testid="baseButton-secondary"] {
+            background-color: #EEF6F7 !important;
+            color: #0F5C66 !important;
+            border: 1.5px solid #0F5C66 !important;
+            border-radius: 6px !important;
+            font-weight: 600 !important;
+        }
+        .stButton > button[kind="secondary"] p {
+            color: #0F5C66 !important;
+        }
+
+        /* Navigation Tabs */
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 6px;
+            background-color: #EAF3F4;
+            padding: 6px;
+            border-radius: 8px;
+            border-bottom: 2px solid #0F5C66;
+        }
+        .stTabs [data-baseweb="tab"] {
+            background-color: #FFFFFF !important;
+            border: 1px solid #BFD8DC !important;
+            border-radius: 5px;
+            padding: 8px 14px;
+        }
+        .stTabs [data-baseweb="tab"] p {
+            color: #0F5C66 !important;
+            font-weight: 600 !important;
+        }
+        .stTabs [aria-selected="true"] {
+            background-color: #0F5C66 !important;
+            border-bottom: 3px solid #A63A32 !important;
+        }
+        .stTabs [aria-selected="true"] p {
+            color: #FFFFFF !important;
+        }
+
+        /* Expanders & Metric Cards */
+        [data-testid="stExpander"] {
+            background-color: #F9FCFC !important;
+            border: 1px solid #C5DCE0 !important;
+            border-radius: 6px;
+        }
+        [data-testid="stMetric"] {
+            background-color: #F4F9FA !important;
+            border-left: 4px solid #A63A32 !important;
+            border: 1px solid #CFE2E5;
+            padding: 10px 14px;
+            border-radius: 6px;
+        }
+        [data-testid="stMetricValue"] {
+            color: #0F5C66 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_opening_banner():
+    """Renders the Matte Brick-Red AliquotOS header + enlarged Architect badge."""
+    comp_b64 = _img_to_base64(COMPANY_LOGO_PATH)
+    creat_b64 = _img_to_base64(CREATOR_LOGO_PATH)
+
+    comp_img_html = (
+        f'<img src="data:image/png;base64,{comp_b64}" style="height:64px; border-radius:8px; background:#FFFFFF; padding:4px;" />'
+        if comp_b64
+        else '<div style="width:64px;height:64px;border-radius:8px;background:#0F5C66;color:#FFF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;">PD</div>'
+    )
+
+    creat_img_html = (
+        f'<img src="data:image/png;base64,{creat_b64}" style="height:66px; width:66px; border-radius:10px; border:2.5px solid #0F5C66; object-fit:contain; background:#FFFFFF; padding:2px;" />'
+        if creat_b64
+        else '<div style="width:66px;height:66px;border-radius:10px;background:#0F5C66;color:#FFF;border:2.5px solid #A63A32;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;">KM</div>'
+    )
+
+    st.markdown(
+        f"""
+        <div style="
+            background: linear-gradient(90deg, #A63A32 0%, #8E2F28 70%, #0F5C66 100%);
+            padding: 16px 24px;
+            border-radius: 10px;
+            margin-bottom: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 3px 10px rgba(166, 58, 50, 0.25);
+        ">
+            <div style="display:flex; align-items:center; gap:16px;">
+                {comp_img_html}
+                <div>
+                    <span class="aliquot-banner-title" style="display:block; color:#FFFFFF !important; font-size:23px; font-weight:800; line-height:1.2;">
+                        PlasmaDtect Pvt. Ltd. — AliquotOS
+                    </span>
+                    <span class="aliquot-banner-sub" style="display:block; color:#FBECEB !important; font-size:13px; margin-top:3px;">
+                        Liquid Biopsy • ctDNA Methylation • Clinical Biobanking &amp; Molecular Suite
+                    </span>
+                </div>
+            </div>
+            <div style="
+                background-color: #FFFFFF;
+                padding: 8px 16px;
+                border-radius: 10px;
+                border-left: 5px solid #0F5C66;
+                display: flex;
+                align-items: center;
+                gap: 14px;
+                box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+            ">
+                {creat_img_html}
+                <div style="text-align:left;">
+                    <span style="display:block; color:#A63A32 !important; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">
+                        Platform Architect
+                    </span>
+                    <span style="display:block; color:#0F5C66 !important; font-size:15.5px; font-weight:800; line-height:1.2;">
+                        Kaustav Mandal
+                    </span>
+                    <span style="display:block; color:#3A4B4E !important; font-size:11.5px; font-weight:600;">
+                        Associate Scientist
+                    </span>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+@st.dialog("🔔 AliquotOS — Active Lab Goals & Reminders", width="small")
+def show_goals_reminders_popup(current_user: dict):
+    """Compact pop-up modal showing scheduled lab goals, reminders, and flagged clinical QC items."""
+    db = SessionLocal()
+    active_goals = (
+        db.query(CalendarGoalEvent)
+        .filter(CalendarGoalEvent.status != "Completed")
+        .order_by(CalendarGoalEvent.start_time.asc())
+        .limit(8)
+        .all()
+    )
+    flagged_clin = (
+        db.query(ClinicalIntakeRecord)
+        .filter(ClinicalIntakeRecord.qc_status == "Incomplete_Flagged")
+        .limit(5)
+        .all()
+    )
+
+    st.markdown(f"**Operator:** `{current_user['name']}` ({datetime.now().strftime('%d %b %Y, %H:%M')})")
+    st.divider()
+
+    st.markdown("#### 📅 Upcoming Lab Goals & Reminders")
+    if not active_goals:
+        st.caption("No pending goals or scheduled lab reminders right now.")
+    else:
+        for g in active_goals:
+            badge = "🔴" if g.urgency == "Critical" else ("🟠" if g.urgency == "High" else "🟢")
+            c1, c2 = st.columns([3.2, 1.1])
+            c1.markdown(
+                f"{badge} **{g.title}**<br><small>{g.owner_email} • {g.start_time.strftime('%d %b %H:%M')}</small>",
+                unsafe_allow_html=True,
+            )
+            if c2.button("Done", key=f"pop_done_{g.id}"):
+                g.status = "Completed"
+                db.commit()
+                st.rerun()
+
+    if flagged_clin:
+        st.divider()
+        st.markdown("#### ⚠️ Incomplete Clinical QC Records")
+        for fc in flagged_clin:
+            st.warning(f"**{fc.patient_anon_id}** ({fc.cohort}): {fc.missing_fields_summary}")
+
+    db.close()
+    st.divider()
+    if st.button("Close Window", type="primary", use_container_width=True):
+        st.rerun()
+
+
+def render_login_gate() -> dict | None:
+    """Blocks access to all lab modules until an authorized team member logs in."""
+    if st.session_state.get("authenticated_user"):
+        return st.session_state["authenticated_user"]
+
+    render_opening_banner()
+
+    _, col_center, _ = st.columns([1, 1.4, 1])
+    with col_center:
+        st.markdown(
+            """
+            <div style="background:#F4F9FA; padding:20px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
+                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS — Authorized Operator Sign-In</h3>
+                <p style="font-size:13px; color:#142022;">
+                    All clinical entries, freezer modifications, and protocol edits are stamped with your operator identity and synced to the PlasmaDtect Audit Vault.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.write("")
+        member_names = [m["name"] for m in TEAM_ROSTER]
+        selected_name = st.selectbox("Select Your Name *", member_names, index=2)
+        member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
+
+        st.info(f"**Designation:** {member_info['title']} | **Access Level:** `{member_info['role']}`")
+        email_input = st.text_input("Confirm Operator Email *", value=member_info["email"])
+        passcode = st.text_input(
+            "Lab Session Passcode *",
+            type="password",
+            placeholder="Enter lab passcode (123)",
+        )
+
+        if st.button("Sign In & Unlock AliquotOS", type="primary", use_container_width=True):
+            expected_code = os.getenv("LAB_ACCESS_PASSCODE", "123").strip()
+            if passcode.strip() != expected_code:
+                st.error("Invalid Lab Session Passcode.")
+            elif not email_input.strip():
+                st.error("Operator email is required.")
+            else:
+                user_obj = {
+                    "name": member_info["name"],
+                    "title": member_info["title"],
+                    "email": email_input.strip(),
+                    "role": member_info["role"],
+                }
+                st.session_state["authenticated_user"] = user_obj
+                st.session_state["show_startup_popup"] = True
+                st.rerun()
+
+    return None
+
+
+def keep_session_awake():
+    """Prevents Streamlit WebSocket & browser tab idle sleep during long lab runs."""
+    components.html(
+        """
+        <script>
+        setInterval(() => {
+            window.parent.dispatchEvent(new Event('mousemove'));
+            fetch(window.parent.location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+        }, 45000);
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
