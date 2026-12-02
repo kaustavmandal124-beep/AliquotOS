@@ -118,6 +118,22 @@ def apply_plasmadtect_theme():
             font-weight: 700 !important;
         }
 
+        /* Force high-contrast readable styling on all st.info / st.warning / st.success / st.error boxes */
+        [data-testid="stAlert"] {
+            background-color: #F0F7F8 !important;
+            border: 1px solid #B8D8DC !important;
+            border-left: 4px solid #0F5C66 !important;
+            border-radius: 6px !important;
+            color: #142022 !important;
+        }
+        [data-testid="stAlert"] p,
+        [data-testid="stAlert"] span,
+        [data-testid="stAlert"] strong,
+        [data-testid="stAlert"] code {
+            color: #142022 !important;
+            background-color: transparent !important;
+        }
+
         /* Deep Teal Sidebar */
         [data-testid="stSidebar"] {
             background-color: #0F5C66 !important;
@@ -202,201 +218,4 @@ def apply_plasmadtect_theme():
         [data-testid="stMetric"] {
             background-color: #F4F9FA !important;
             border-left: 4px solid #A63A32 !important;
-            border: 1px solid #CFE2E5;
-            padding: 10px 14px;
-            border-radius: 6px;
-        }
-        [data-testid="stMetricValue"] {
-            color: #0F5C66 !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_opening_banner():
-    """Renders the Matte Brick-Red AliquotOS header + enlarged Architect badge."""
-    comp_b64 = _img_to_base64(COMPANY_LOGO_PATH)
-    creat_b64 = _img_to_base64(CREATOR_LOGO_PATH)
-
-    comp_img_html = (
-        f'<img src="data:image/png;base64,{comp_b64}" style="height:64px; border-radius:8px; background:#FFFFFF; padding:4px;" />'
-        if comp_b64
-        else '<div style="width:64px;height:64px;border-radius:8px;background:#0F5C66;color:#FFF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;">PD</div>'
-    )
-
-    creat_img_html = (
-        f'<img src="data:image/png;base64,{creat_b64}" style="height:66px; width:66px; border-radius:10px; border:2.5px solid #0F5C66; object-fit:contain; background:#FFFFFF; padding:2px;" />'
-        if creat_b64
-        else '<div style="width:66px;height:66px;border-radius:10px;background:#0F5C66;color:#FFF;border:2.5px solid #A63A32;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;">KM</div>'
-    )
-
-    st.markdown(
-        f"""
-        <div style="
-            background: linear-gradient(90deg, #A63A32 0%, #8E2F28 70%, #0F5C66 100%);
-            padding: 16px 24px;
-            border-radius: 10px;
-            margin-bottom: 14px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            box-shadow: 0 3px 10px rgba(166, 58, 50, 0.25);
-        ">
-            <div style="display:flex; align-items:center; gap:16px;">
-                {comp_img_html}
-                <div>
-                    <span class="aliquot-banner-title" style="display:block; color:#FFFFFF !important; font-size:23px; font-weight:800; line-height:1.2;">
-                        PlasmaDtect Pvt. Ltd. — AliquotOS
-                    </span>
-                    <span class="aliquot-banner-sub" style="display:block; color:#FBECEB !important; font-size:13px; margin-top:3px;">
-                        Liquid Biopsy • ctDNA Methylation • Clinical Biobanking &amp; Molecular Suite
-                    </span>
-                </div>
-            </div>
-            <div style="
-                background-color: #FFFFFF;
-                padding: 8px 16px;
-                border-radius: 10px;
-                border-left: 5px solid #0F5C66;
-                display: flex;
-                align-items: center;
-                gap: 14px;
-                box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-            ">
-                {creat_img_html}
-                <div style="text-align:left;">
-                    <span style="display:block; color:#A63A32 !important; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">
-                        Platform Architect
-                    </span>
-                    <span style="display:block; color:#0F5C66 !important; font-size:15.5px; font-weight:800; line-height:1.2;">
-                        Kaustav Mandal
-                    </span>
-                    <span style="display:block; color:#3A4B4E !important; font-size:11.5px; font-weight:600;">
-                        Associate Scientist
-                    </span>
-                </div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-@st.dialog("🔔 AliquotOS — Active Lab Goals & Reminders", width="small")
-def show_goals_reminders_popup(current_user: dict):
-    """Compact pop-up modal showing scheduled lab goals, reminders, and flagged clinical QC items."""
-    db = SessionLocal()
-    active_goals = (
-        db.query(CalendarGoalEvent)
-        .filter(CalendarGoalEvent.status != "Completed")
-        .order_by(CalendarGoalEvent.start_time.asc())
-        .limit(8)
-        .all()
-    )
-    flagged_clin = (
-        db.query(ClinicalIntakeRecord)
-        .filter(ClinicalIntakeRecord.qc_status == "Incomplete_Flagged")
-        .limit(5)
-        .all()
-    )
-
-    st.markdown(f"**Operator:** `{current_user['name']}` ({datetime.now().strftime('%d %b %Y, %H:%M')})")
-    st.divider()
-
-    st.markdown("#### 📅 Upcoming Lab Goals & Reminders")
-    if not active_goals:
-        st.caption("No pending goals or scheduled lab reminders right now.")
-    else:
-        for g in active_goals:
-            badge = "🔴" if g.urgency == "Critical" else ("🟠" if g.urgency == "High" else "🟢")
-            c1, c2 = st.columns([3.2, 1.1])
-            c1.markdown(
-                f"{badge} **{g.title}**<br><small>{g.owner_email} • {g.start_time.strftime('%d %b %H:%M')}</small>",
-                unsafe_allow_html=True,
-            )
-            if c2.button("Done", key=f"pop_done_{g.id}"):
-                g.status = "Completed"
-                db.commit()
-                st.rerun()
-
-    if flagged_clin:
-        st.divider()
-        st.markdown("#### ⚠️ Incomplete Clinical QC Records")
-        for fc in flagged_clin:
-            st.warning(f"**{fc.patient_anon_id}** ({fc.cohort}): {fc.missing_fields_summary}")
-
-    db.close()
-    st.divider()
-    if st.button("Close Window", type="primary", use_container_width=True):
-        st.rerun()
-
-
-def render_login_gate() -> dict | None:
-    """Blocks access to all lab modules until an authorized team member logs in."""
-    if st.session_state.get("authenticated_user"):
-        return st.session_state["authenticated_user"]
-
-    render_opening_banner()
-
-    _, col_center, _ = st.columns([1, 1.4, 1])
-    with col_center:
-        st.markdown(
-            """
-            <div style="background:#F4F9FA; padding:20px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
-                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS — Authorized Operator Sign-In</h3>
-                <p style="font-size:13px; color:#142022;">
-                    All clinical entries, freezer modifications, and protocol edits are stamped with your operator identity and synced to the PlasmaDtect Audit Vault.
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.write("")
-        member_names = [m["name"] for m in TEAM_ROSTER]
-        selected_name = st.selectbox("Select Your Name *", member_names, index=2)
-        member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
-
-        st.info(f"**Designation:** {member_info['title']} | **Access Level:** `{member_info['role']}`")
-        email_input = st.text_input("Confirm Operator Email *", value=member_info["email"])
-        passcode = st.text_input(
-            "Lab Session Passcode *",
-            type="password",
-            placeholder="Enter lab passcode (123)",
-        )
-
-        if st.button("Sign In & Unlock AliquotOS", type="primary", use_container_width=True):
-            expected_code = os.getenv("LAB_ACCESS_PASSCODE", "123").strip()
-            if passcode.strip() != expected_code:
-                st.error("Invalid Lab Session Passcode.")
-            elif not email_input.strip():
-                st.error("Operator email is required.")
-            else:
-                user_obj = {
-                    "name": member_info["name"],
-                    "title": member_info["title"],
-                    "email": email_input.strip(),
-                    "role": member_info["role"],
-                }
-                st.session_state["authenticated_user"] = user_obj
-                st.session_state["show_startup_popup"] = True
-                st.rerun()
-
-    return None
-
-
-def keep_session_awake():
-    """Prevents Streamlit WebSocket & browser tab idle sleep during long lab runs."""
-    components.html(
-        """
-        <script>
-        setInterval(() => {
-            window.parent.dispatchEvent(new Event('mousemove'));
-            fetch(window.parent.location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
-        }, 45000);
-        </script>
-        """,
-        height=0,
-        width=0,
-    )
+            border
