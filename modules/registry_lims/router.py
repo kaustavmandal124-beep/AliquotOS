@@ -18,4 +18,4 @@ def render_registry_tab(current_user: dict):
     with t2:
         render_lineage_tree()
     with t3:
-        render_freezer_map()
+        render_freezer_map(current_user)

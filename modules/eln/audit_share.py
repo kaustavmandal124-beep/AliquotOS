@@ -3,6 +3,8 @@ from datetime import datetime, date
 import streamlit as st
 from fpdf import FPDF
 from database.models import SessionLocal, ELNEntry, ELNVersionLog, CalendarGoalEvent
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
 
 def _build_pdf(entry: ELNEntry, logs: list) -> bytes:
@@ -66,6 +68,8 @@ def render_audit_and_share(current_user: dict, exp_code: str):
                     comments.append({"author": current_user["name"], "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "text": new_cm.strip()})
                     entry.comments_json = comments
                     db.commit()
+                    backup_after_commit()
+                    log_activity(current_user, "CREATE", "ELN_Comment", f"{exp_code}: {new_cm.strip()[:200]}")
                     st.rerun()
         with c2:
             st.subheader("Add Experiment Reminder")

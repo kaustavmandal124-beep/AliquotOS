@@ -1,4 +1,5 @@
-﻿import os
+import hmac
+import os
 import base64
 from datetime import datetime
 import streamlit as st
@@ -432,7 +433,7 @@ def render_login_gate() -> dict | None:
             <div style="background:#F4F9FA; padding:18px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
                 <h3 style="margin-top:0; color:#0F5C66;">AliquotOS — Authorized Operator Sign-In</h3>
                 <p style="font-size:13px; color:#142022; margin-bottom:0;">
-                    All clinical entries, freezer modifications, and protocol edits are stamped with your operator identity and synced to the PlasmaDtect Audit Vault.
+                    Data changes are logged with the selected operator name. Note: this interim version uses a shared lab passcode; individual sign-in arrives with AliquotOS v2.
                 </p>
             </div>
             """,
@@ -453,16 +454,23 @@ def render_login_gate() -> dict | None:
             """,
             unsafe_allow_html=True,
         )
-        email_input = st.text_input("Confirm Operator Email *", value=member_info["email"])
+        email_input = st.text_input("Operator Email", value=member_info["email"], disabled=True)
         passcode = st.text_input(
             "Lab Session Passcode *",
             type="password",
-            placeholder="Enter lab passcode (123)",
+            placeholder="Enter lab passcode",
         )
 
         if st.button("Sign In & Unlock AliquotOS", type="primary", use_container_width=True):
-            expected_code = os.getenv("LAB_ACCESS_PASSCODE", "123").strip()
-            if passcode.strip() != expected_code:
+            expected_code = ""
+            try:
+                expected_code = str(st.secrets.get("LAB_ACCESS_PASSCODE", "")).strip()
+            except Exception:
+                expected_code = ""
+            expected_code = expected_code or os.getenv("LAB_ACCESS_PASSCODE", "").strip()
+            if len(expected_code) < 12:
+                st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 12 characters). Contact the administrator.")
+            elif not hmac.compare_digest(passcode.strip().encode(), expected_code.encode()):
                 st.error("Invalid Lab Session Passcode.")
             elif not email_input.strip():
                 st.error("Operator email is required.")

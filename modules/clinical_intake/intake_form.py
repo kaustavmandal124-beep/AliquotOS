@@ -3,8 +3,10 @@ import streamlit as st
 from datetime import datetime, date
 from database.models import SessionLocal, ClinicalIntakeRecord, default_20_slot_grid
 from storage_router.vault_router import MultiAccountVaultRouter
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
-EVIDENCE_DIR = "F:/BioSync_Platform/.temp/clinical_evidence"
+EVIDENCE_DIR = os.path.join(".temp", "clinical_evidence")
 os.makedirs(EVIDENCE_DIR, exist_ok=True)
 
 
@@ -69,7 +71,8 @@ def _save_files(files_list, prefix: str) -> list[str]:
             path = os.path.join(EVIDENCE_DIR, fname)
             with open(path, "wb") as f:
                 f.write(f_obj.getbuffer())
-            saved.append(path)
+            ref = MultiAccountVaultRouter.upload_file("CLINICAL", path)
+            saved.append(ref if ref.startswith("gdrive://") else path)
     return saved
 
 
@@ -225,7 +228,11 @@ def render_intake_form(current_user: dict):
         db_payload["qc_status"] = qc_status
         db_payload["missing_fields_summary"] = "; ".join(missing_list) if missing_list else "All Baseline Criteria Verified"
 
-        vault_json = dict(db_payload)
+        if db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=anon_id.strip()).first():
+            st.error(f"Patient ID {anon_id.strip()} already exists. Nothing was saved.")
+            db.close()
+            return
+        vault_json = {k: v for k, v in db_payload.items() if k != "patient_name"}
         vault_json["baseline_lab_values"] = baseline_details
         vault_ref = MultiAccountVaultRouter.sync_payload(
             "CLINICAL",
@@ -237,6 +244,9 @@ def render_intake_form(current_user: dict):
         try:
             db.add(ClinicalIntakeRecord(**db_payload))
             db.commit()
+            backup_after_commit()
+            log_activity(current_user, "CREATE", "Clinical_Intake",
+                         f"Created intake {anon_id.strip()} (cohort {cohort}, QC {qc_status}).")
             if qc_status == "Complete":
                 st.success(f"Saved {anon_id}! QC Passed 100%. Synced to {vault_ref}")
             elif qc_status == "Excluded":

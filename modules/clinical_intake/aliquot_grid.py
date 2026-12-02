@@ -1,5 +1,7 @@
 import streamlit as st
 from database.models import SessionLocal, ClinicalIntakeRecord, default_20_slot_grid
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
 
 def render_aliquot_grid(current_user: dict):
@@ -48,11 +50,30 @@ def render_aliquot_grid(current_user: dict):
                 if thaw_c > max_thaw:
                     max_thaw = thaw_c
 
+        reason = st.text_input("Reason for change *", key=f"reason_grid_{chosen_id}")
         if st.button("Update 20-Slot Grid & Thaw Count", type="primary"):
+            if not reason.strip():
+                st.error("Enter a reason for the change.")
+                db.close()
+                return
+            old = dict(rec.aliquot_grid or {})
+            changes = []
+            for k in [f"Slot_{i}" for i in range(1, 21)]:
+                o, n = old.get(k, {}), grid[k]
+                for fld in ("label", "used", "thaw_cycles"):
+                    if o.get(fld) != n.get(fld):
+                        changes.append(f"{k}.{fld}: {o.get(fld)} -> {n.get(fld)}")
+                if o.get("thaw_cycles", 0) > n.get("thaw_cycles", 0):
+                    st.error(f"{k}: thaw count cannot go down ({o.get('thaw_cycles')} -> {n.get('thaw_cycles')}).")
+                    db.close()
+                    return
             rec.aliquot_grid = grid
             rec.total_aliquots_used = used_count
             rec.thaw_cycles = max_thaw
             db.commit()
+            backup_after_commit()
+            log_activity(current_user, "UPDATE", "Aliquot_Grid",
+                         f"{chosen_id}: {'; '.join(changes) or 'no field changes'}. Reason: {reason.strip()}")
             st.success(f"Updated 20-slot aliquot grid for {chosen_id} ({used_count}/20 used).")
             st.rerun()
     db.close()

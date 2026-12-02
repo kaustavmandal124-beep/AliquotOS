@@ -175,11 +175,37 @@ def default_20_slot_grid():
 
 
 def init_db():
+    _restore_once()
+    Base.metadata.create_all(bind=engine)
+
+
+def _restore_once():
+    """Restore the SQLite file from Drive once per server process (container start).
+
+    v1 restored on every new browser session, which overwrote changes saved since the
+    last Drive backup. Restoring only at process start, and only when no local file
+    exists, prevents that silent data loss.
+    """
     import streamlit as st
     from storage_router.drive_db_sync import restore_db_from_drive
 
-    if not st.session_state.get("gdrive_db_restored"):
-        restore_db_from_drive(SQLITE_PATH)
-        st.session_state["gdrive_db_restored"] = True
+    @st.cache_resource(show_spinner=False)
+    def _do_restore():
+        if not os.path.exists(SQLITE_PATH):
+            restore_db_from_drive(SQLITE_PATH)
+        return True
 
-    Base.metadata.create_all(bind=engine)
+    _do_restore()
+
+
+def backup_after_commit():
+    """Call right after db.commit() so the Drive copy always contains the latest rows."""
+    from storage_router.drive_db_sync import backup_db_to_drive
+    ok = backup_db_to_drive(SQLITE_PATH)
+    if not ok:
+        try:
+            import streamlit as st
+            st.warning("Saved locally, but the Google Drive backup did not complete. Do not close the app; tell the administrator.")
+        except Exception:
+            pass
+    return ok

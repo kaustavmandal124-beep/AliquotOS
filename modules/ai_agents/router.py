@@ -12,6 +12,6 @@ def render_insights_tab(current_user: dict):
         "2. Table Extractor & ESMFold / AlphaFold API"
     ])
     with t1:
-        render_sql_analytics()
+        render_sql_analytics(current_user)
     with t2:
         render_bio_ai_tools()

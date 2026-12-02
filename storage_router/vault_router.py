@@ -67,10 +67,6 @@ class MultiAccountVaultRouter:
         with open(local_path, "w", encoding="utf-8") as f:
             json.dump(payload_dict, f, indent=2, default=str)
 
-        # Also snapshot the SQLite database to Google Drive so all tabs stay persistent across restarts
-        db_path = _get_cfg("SQLITE_PATH", "biosync_local.db")
-        backup_db_to_drive(db_path)
-
         creds = get_vault_credentials(vault_name)
         if creds and cfg["folder_id"]:
             try:
@@ -91,13 +87,32 @@ class MultiAccountVaultRouter:
 
         return f"local_staged://{cfg['email']}/{filename}"
 
+    @classmethod
+    def upload_file(cls, vault_name: str, local_path: str) -> str:
+        """Uploads a binary evidence file (consent scan, report, gel image) to the vault folder."""
+        import mimetypes
+        cfg = cls._vault_map()[vault_name]
+        creds = get_vault_credentials(vault_name)
+        if not (creds and cfg["folder_id"]):
+            return f"local_only://{local_path}"
+        try:
+            from googleapiclient.discovery import build
+            from googleapiclient.http import MediaFileUpload
+            service = build("drive", "v3", credentials=creds)
+            mime = mimetypes.guess_type(local_path)[0] or "application/octet-stream"
+            meta = {"name": os.path.basename(local_path), "parents": [cfg["folder_id"]]}
+            up = service.files().create(body=meta, media_body=MediaFileUpload(local_path, mimetype=mime), fields="id").execute()
+            return f"gdrive://{cfg['email']}/{up.get('id')}"
+        except Exception as e:
+            return f"upload_error:{e}"
+
     @staticmethod
     def _append_to_clinical_sheet(creds, sheet_id: str, p: dict):
         import gspread
         gc = gspread.authorize(creds)
         ws = gc.open_by_key(sheet_id).sheet1
         headers = [
-            "Patient_Anon_ID", "Patient_Name", "Cohort", "Age", "Sex",
+            "Patient_Anon_ID", "Cohort", "Age", "Sex",
             "Collection_DateTime", "Blood_Vol_mL", "Tube_Type", "Collected_By",
             "Associate_Email", "Transit_Mins", "Protocol", "Freezer_Location",
             "CBC", "LFT", "HIV", "HCV", "HBV", "CEA", "CA_19_9", "Biopsy",
@@ -107,7 +122,7 @@ class MultiAccountVaultRouter:
             ws.append_row(headers)
 
         row = [
-            p.get("patient_anon_id", ""), p.get("patient_name", ""), p.get("cohort", ""),
+            p.get("patient_anon_id", ""), p.get("cohort", ""),
             p.get("age", ""), p.get("sex", ""), str(p.get("collection_datetime", "")),
             p.get("blood_volume_ml", ""), p.get("tube_type", ""), p.get("collected_by", ""),
             p.get("logged_by_email", ""), p.get("cold_chain_transit_mins", ""),

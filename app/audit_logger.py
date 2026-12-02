@@ -1,10 +1,10 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 import streamlit as st
 from storage_router.vault_router import MultiAccountVaultRouter
 
-LOCAL_AUDIT_DIR = "F:/BioSync_Platform/.temp/audit_logs"
+LOCAL_AUDIT_DIR = os.path.join(".temp", "audit_logs")
 os.makedirs(LOCAL_AUDIT_DIR, exist_ok=True)
 LOCAL_AUDIT_FILE = os.path.join(LOCAL_AUDIT_DIR, "master_audit.jsonl")
 
@@ -18,7 +18,7 @@ def log_activity(user: dict, action_type: str, module_name: str, details: str, s
         return
 
     entry = {
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "operator_name": user.get("name", "Unknown"),
         "operator_title": user.get("title", ""),
         "operator_role": user.get("role", ""),

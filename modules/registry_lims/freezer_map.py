@@ -1,8 +1,10 @@
 import streamlit as st
 from database.models import SessionLocal, BioEntity, StorageSlot
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
 
-def render_freezer_map():
+def render_freezer_map(current_user: dict):
     st.subheader("Digital Twin Freezer Box & Plate Well Map")
     db = SessionLocal()
     b1, b2, b3 = st.columns(3)
@@ -39,6 +41,19 @@ def render_freezer_map():
 
     if st.button("Save Well Assignment", type="primary"):
         existing_slot = slot_lookup.get(target_coord)
+        if chosen_reg and existing_slot and existing_slot.entity_registry_id and existing_slot.entity_registry_id != chosen_reg:
+            st.error(f"Well {target_coord} already holds {existing_slot.entity_registry_id}. Empty it first.")
+            db.close()
+            return
+        if chosen_reg:
+            elsewhere = db.query(StorageSlot).filter(StorageSlot.entity_registry_id == chosen_reg).all()
+            elsewhere = [s for s in elsewhere if not (s.freezer_name == freezer_name and s.rack_box_name == box_name and s.well_coordinate == target_coord)]
+            if elsewhere:
+                s0 = elsewhere[0]
+                st.error(f"{chosen_reg} is already placed at {s0.freezer_name}/{s0.rack_box_name}/{s0.well_coordinate}. Empty that well first.")
+                db.close()
+                return
+        before = (existing_slot.entity_registry_id, existing_slot.volume_ul, existing_slot.thaw_count) if existing_slot else None
         if existing_slot:
             existing_slot.entity_registry_id = chosen_reg if chosen_reg else None
             existing_slot.volume_ul = vol_ul if chosen_reg else 0.0
@@ -50,6 +65,9 @@ def render_freezer_map():
                 volume_ul=vol_ul if chosen_reg else 0.0, thaw_count=thaw_inc if chosen_reg else 0
             ))
         db.commit()
+        backup_after_commit()
+        log_activity(current_user, "UPDATE", "Freezer_Map",
+                     f"{freezer_name}/{box_name}/{target_coord}: {before} -> ({chosen_reg or None}, {vol_ul if chosen_reg else 0.0}, {thaw_inc if chosen_reg else 0})")
         st.success(f"Updated {freezer_name} / {box_name} well {target_coord}!")
         st.rerun()
     db.close()

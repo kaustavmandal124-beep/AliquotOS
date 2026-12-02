@@ -5,7 +5,7 @@ from sqlalchemy import text
 from database.models import engine, SessionLocal, ClinicalIntakeRecord, BioEntity, StorageSlot, ELNEntry
 
 
-def render_sql_analytics():
+def render_sql_analytics(current_user: dict):
     st.subheader("Cross-Experiment & Clinical Cohort SQL Analytics")
     db = SessionLocal()
     clin_count = db.query(ClinicalIntakeRecord).count()
@@ -39,7 +39,9 @@ def render_sql_analytics():
     else:
         st.info("Log patient records in Clinical Intake to populate live cohort charts.")
 
-    with st.expander("Read-Only SQL Query Runner (Inspect Any BioSync Table)"):
+    if current_user.get("role") != "Admin_PI":
+        return
+    with st.expander("Read-Only SQL Query Runner (Admin only)"):
         query_str = st.text_area(
             "SQL SELECT Query",
             value="SELECT patient_anon_id, cohort, blood_volume_ml, qc_status, total_aliquots_used FROM clinical_intake_records LIMIT 50;",

@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 from database.models import SessionLocal, BioEntity, ProjectWorkspace
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
 
 def render_entity_registry(current_user: dict):
@@ -43,6 +45,8 @@ def render_entity_registry(current_user: dict):
                         metadata_json={"notes": conc_notes.strip(), "created_by": current_user["email"]}
                     ))
                     db.commit()
+                    backup_after_commit()
+                    log_activity(current_user, "CREATE", "Registry", f"Registered {reg_id.strip()} ({ent_type}), parent id {parent_options[parent_label]}.")
                     st.success(f"Registered `{reg_id}`!")
                     st.rerun()
                 except Exception as e:

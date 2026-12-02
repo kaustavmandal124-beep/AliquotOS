@@ -8,8 +8,10 @@ from database.models import (
     BioEntity, ClinicalIntakeRecord
 )
 from storage_router.vault_router import MultiAccountVaultRouter
+from database.models import backup_after_commit
+from app.audit_logger import log_activity
 
-ELN_ATTACH_DIR = "F:/BioSync_Platform/.temp/eln_attachments"
+ELN_ATTACH_DIR = os.path.join(".temp", "eln_attachments")
 os.makedirs(ELN_ATTACH_DIR, exist_ok=True)
 
 PLATE_DIMS = {
@@ -166,7 +168,7 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
         default_proto = existing_obj.protocol_text if (existing_obj and existing_obj.protocol_text) else (
             "1. Thaw plasma aliquots on ice.\n2. Lyse with Proteinase K at 60°C for 30 min.\n3. Elute cfDNA in 35 uL AVE buffer."
         )
-        if tpl != "Keep Current":
+        if tpl != "Keep Current" and not (existing_obj and existing_obj.protocol_text):
             default_proto = f"### SOP: {tpl}\n1. Prepare fresh reagents.\n2. Include 100% Methylated, 0% Unmethylated, and NTC controls.\n3. Log lot numbers."
         protocol_text = st.text_area("Step-by-Step Protocol", value=default_proto, height=200)
         change_summary = st.text_input(
@@ -202,8 +204,10 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
                 f_path = os.path.join(ELN_ATTACH_DIR, f"{exp_code}_{f_obj.name}")
                 with open(f_path, "wb") as f:
                     f.write(f_obj.getbuffer())
-                if f_path not in saved_attach:
-                    saved_attach.append(f_path)
+                ref = MultiAccountVaultRouter.upload_file("ELN", f_path)
+                keep = ref if ref.startswith("gdrive://") else f_path
+                if keep not in saved_attach:
+                    saved_attach.append(keep)
         for ap in saved_attach:
             st.caption(f"📎 `{os.path.basename(ap)}`")
             if ap.lower().endswith((".png", ".jpg", ".jpeg")) and os.path.exists(ap):
@@ -271,6 +275,9 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
                 notes_snapshot=notes_text
             ))
             db.commit()
+            backup_after_commit()
+            log_activity(current_user, "UPDATE" if existing_obj else "CREATE", "ELN",
+                         f"{exp_code.strip()} v{new_ver}: {change_summary.strip() or 'Updated entry'}")
             st.success(f"Saved `{exp_code}` (v{new_ver})! Synced to {vault_ref}")
             st.rerun()
 
