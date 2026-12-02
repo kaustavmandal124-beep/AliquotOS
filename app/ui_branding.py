@@ -288,7 +288,22 @@ def apply_plasmadtect_theme():
         [data-testid="stMetricValue"] {
             color: #0F5C66 !important;
         }
-        </style>
+        /* Fix Android WebView one-way scroll lock */
+html, body, .stApp {
+    overscroll-behavior-y: none !important;
+    touch-action: pan-y !important;
+}
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"],
+section.main {
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior-y: contain !important;
+    touch-action: pan-y !important;
+    height: auto !important;
+    min-height: 100dvh !important;
+}
+</style>
         """,
         unsafe_allow_html=True,
     )
@@ -472,3 +487,4 @@ def keep_session_awake():
         height=0,
         width=0,
     )
+
