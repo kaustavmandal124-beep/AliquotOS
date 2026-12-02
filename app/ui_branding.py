@@ -49,7 +49,9 @@ TEAM_ROSTER = [
 ]
 
 
+@st.cache_data(show_spinner=False)
 def _img_to_base64(path: str) -> str:
+    """Caches encoded logos in RAM so Android/mobile reruns don't re-read disk or rebuild payloads."""
     if os.path.exists(path):
         with open(path, "rb") as f:
             return base64.b64encode(f.read()).decode("utf-8")
@@ -98,6 +100,64 @@ def apply_plasmadtect_theme():
         /* Explicit white text protection for dark banners */
         .aliquot-banner-title, .aliquot-banner-sub {
             color: #FFFFFF !important;
+        }
+
+        /* Responsive Mobile Banner Fix */
+        .aliquot-banner {
+            background: linear-gradient(90deg, #A63A32 0%, #8E2F28 70%, #0F5C66 100%);
+            padding: 16px 22px;
+            border-radius: 10px;
+            margin-bottom: 14px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 14px;
+            box-shadow: 0 3px 10px rgba(166, 58, 50, 0.25);
+            box-sizing: border-box;
+            width: 100%;
+        }
+        .aliquot-banner-left {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex: 1 1 260px;
+            min-width: 0;
+        }
+        .aliquot-architect-card {
+            background-color: #FFFFFF;
+            padding: 8px 14px;
+            border-radius: 10px;
+            border-left: 5px solid #0F5C66;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+            flex-shrink: 0;
+        }
+        @media (max-width: 768px) {
+            .aliquot-banner {
+                padding: 12px 14px;
+                gap: 10px;
+            }
+            .aliquot-banner-title {
+                font-size: 18px !important;
+            }
+            .aliquot-banner-sub {
+                font-size: 11.5px !important;
+            }
+            .aliquot-architect-card {
+                width: 100%;
+                box-sizing: border-box;
+                padding: 7px 12px;
+            }
+            .aliquot-comp-logo {
+                height: 48px !important;
+            }
+            .aliquot-creat-logo {
+                height: 44px !important;
+                width: 44px !important;
+            }
         }
 
         [data-testid="stAppViewContainer"] input,
@@ -183,19 +243,22 @@ def apply_plasmadtect_theme():
             color: #0F5C66 !important;
         }
 
-        /* Navigation Tabs */
+        /* Navigation Tabs (horizontal scroll on mobile) */
         .stTabs [data-baseweb="tab-list"] {
             gap: 6px;
             background-color: #EAF3F4;
             padding: 6px;
             border-radius: 8px;
             border-bottom: 2px solid #0F5C66;
+            overflow-x: auto;
+            flex-wrap: nowrap;
         }
         .stTabs [data-baseweb="tab"] {
             background-color: #FFFFFF !important;
             border: 1px solid #BFD8DC !important;
             border-radius: 5px;
             padding: 8px 14px;
+            white-space: nowrap;
         }
         .stTabs [data-baseweb="tab"] p {
             color: #0F5C66 !important;
@@ -232,64 +295,46 @@ def apply_plasmadtect_theme():
 
 
 def render_opening_banner():
-    """Renders the Matte Brick-Red AliquotOS header + enlarged Architect badge."""
+    """Renders the responsive Matte Brick-Red AliquotOS header + Architect badge."""
     comp_b64 = _img_to_base64(COMPANY_LOGO_PATH)
     creat_b64 = _img_to_base64(CREATOR_LOGO_PATH)
 
     comp_img_html = (
-        f'<img src="data:image/png;base64,{comp_b64}" style="height:64px; border-radius:8px; background:#FFFFFF; padding:4px;" />'
+        f'<img class="aliquot-comp-logo" src="data:image/png;base64,{comp_b64}" style="height:60px; border-radius:8px; background:#FFFFFF; padding:4px; flex-shrink:0;" />'
         if comp_b64
-        else '<div style="width:64px;height:64px;border-radius:8px;background:#0F5C66;color:#FFF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;">PD</div>'
+        else '<div style="width:54px;height:54px;border-radius:8px;background:#0F5C66;color:#FFF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;flex-shrink:0;">PD</div>'
     )
 
     creat_img_html = (
-        f'<img src="data:image/png;base64,{creat_b64}" style="height:66px; width:66px; border-radius:10px; border:2.5px solid #0F5C66; object-fit:contain; background:#FFFFFF; padding:2px;" />'
+        f'<img class="aliquot-creat-logo" src="data:image/png;base64,{creat_b64}" style="height:58px; width:58px; border-radius:10px; border:2.5px solid #0F5C66; object-fit:contain; background:#FFFFFF; padding:2px; flex-shrink:0;" />'
         if creat_b64
-        else '<div style="width:66px;height:66px;border-radius:10px;background:#0F5C66;color:#FFF;border:2.5px solid #A63A32;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;">KM</div>'
+        else '<div style="width:52px;height:52px;border-radius:10px;background:#0F5C66;color:#FFF;border:2.5px solid #A63A32;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex-shrink:0;">KM</div>'
     )
 
     st.markdown(
         f"""
-        <div style="
-            background: linear-gradient(90deg, #A63A32 0%, #8E2F28 70%, #0F5C66 100%);
-            padding: 16px 24px;
-            border-radius: 10px;
-            margin-bottom: 14px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            box-shadow: 0 3px 10px rgba(166, 58, 50, 0.25);
-        ">
-            <div style="display:flex; align-items:center; gap:16px;">
+        <div class="aliquot-banner">
+            <div class="aliquot-banner-left">
                 {comp_img_html}
                 <div>
-                    <span class="aliquot-banner-title" style="display:block; color:#FFFFFF !important; font-size:23px; font-weight:800; line-height:1.2;">
+                    <span class="aliquot-banner-title" style="display:block; color:#FFFFFF !important; font-size:22px; font-weight:800; line-height:1.2;">
                         PlasmaDtect Pvt. Ltd. — AliquotOS
                     </span>
-                    <span class="aliquot-banner-sub" style="display:block; color:#FBECEB !important; font-size:13px; margin-top:3px;">
+                    <span class="aliquot-banner-sub" style="display:block; color:#FBECEB !important; font-size:12.5px; margin-top:3px;">
                         Liquid Biopsy • ctDNA Methylation • Clinical Biobanking &amp; Molecular Suite
                     </span>
                 </div>
             </div>
-            <div style="
-                background-color: #FFFFFF;
-                padding: 8px 16px;
-                border-radius: 10px;
-                border-left: 5px solid #0F5C66;
-                display: flex;
-                align-items: center;
-                gap: 14px;
-                box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-            ">
+            <div class="aliquot-architect-card">
                 {creat_img_html}
                 <div style="text-align:left;">
-                    <span style="display:block; color:#A63A32 !important; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">
+                    <span style="display:block; color:#A63A32 !important; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">
                         Platform Architect
                     </span>
-                    <span style="display:block; color:#0F5C66 !important; font-size:15.5px; font-weight:800; line-height:1.2;">
+                    <span style="display:block; color:#0F5C66 !important; font-size:15px; font-weight:800; line-height:1.2;">
                         Kaustav Mandal
                     </span>
-                    <span style="display:block; color:#3A4B4E !important; font-size:11.5px; font-weight:600;">
+                    <span style="display:block; color:#3A4B4E !important; font-size:11px; font-weight:600;">
                         Associate Scientist
                     </span>
                 </div>
@@ -360,9 +405,9 @@ def render_login_gate() -> dict | None:
     with col_center:
         st.markdown(
             """
-            <div style="background:#F4F9FA; padding:20px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
+            <div style="background:#F4F9FA; padding:18px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
                 <h3 style="margin-top:0; color:#0F5C66;">AliquotOS — Authorized Operator Sign-In</h3>
-                <p style="font-size:13px; color:#142022;">
+                <p style="font-size:13px; color:#142022; margin-bottom:0;">
                     All clinical entries, freezer modifications, and protocol edits are stamped with your operator identity and synced to the PlasmaDtect Audit Vault.
                 </p>
             </div>
@@ -416,10 +461,12 @@ def keep_session_awake():
     components.html(
         """
         <script>
-        setInterval(() => {
-            window.parent.dispatchEvent(new Event('mousemove'));
-            fetch(window.parent.location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
-        }, 45000);
+        if (!window.parent._aliquotAwakeBound) {
+            window.parent._aliquotAwakeBound = true;
+            setInterval(() => {
+                window.parent.dispatchEvent(new Event('mousemove'));
+            }, 60000);
+        }
         </script>
         """,
         height=0,
