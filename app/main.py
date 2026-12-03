@@ -152,7 +152,26 @@ elif active_module == "📊 Insights & AI Agents":
     render_insights_tab(current_user)
 elif active_module == "🛡️ Operator Audit Log":
     st.header("AliquotOS — Operator Activity & Change Audit Log")
-    st.caption("Automatically synced to Account #3: OPS Vault (`grantsplasmadtect@gmail.com`)")
+    st.caption("Automatically synced to Account #3: OPS Vault (grantsplasmadtect@gmail.com)")
+    if st.session_state.get("_last_drive_sync_error"):
+        st.error(f"Google Drive Sync Status: {st.session_state['_last_drive_sync_error']}")
+    c_rec1, c_rec2 = st.columns(2)
+    if c_rec1.button("Pull Master DB from OPS Drive Now"):
+        from storage_router.drive_db_sync import restore_db_from_drive
+        from database.models import SQLITE_PATH
+        if restore_db_from_drive(SQLITE_PATH):
+            st.success("Master database restored from OPS Drive!")
+            st.rerun()
+        else:
+            st.error(st.session_state.get("_last_drive_sync_error", "Could not restore from OPS Drive."))
+    if c_rec2.button("Recover Missing Patients from CLINICAL Drive JSONs"):
+        from storage_router.drive_db_sync import recover_clinical_jsons_from_drive
+        cnt, msg = recover_clinical_jsons_from_drive()
+        if cnt > 0:
+            st.success(msg)
+            st.rerun()
+        else:
+            st.info(msg)
     if st.button("Record Manual Bench Checkpoint Note"):
         log_activity(
             current_user,
@@ -167,4 +186,5 @@ elif active_module == "🛡️ Operator Audit Log":
         st.dataframe(pd.DataFrame(logs), use_container_width=True)
     else:
         st.info("No audit entries recorded yet.")
+
 
