@@ -1,4 +1,4 @@
-import os
+﻿import os
 from datetime import datetime
 from dotenv import load_dotenv
 from sqlalchemy import (
@@ -15,6 +15,8 @@ DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+from storage_router.vault_protection import install_deletion_guard
+install_deletion_guard(SessionLocal)
 Base = declarative_base()
 
 

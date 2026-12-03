@@ -34,6 +34,8 @@ st.set_page_config(
 )
 
 apply_plasmadtect_theme()
+from app.device_views import inject_device_responsive_views
+inject_device_responsive_views()
 init_db()
 
 
@@ -87,6 +89,7 @@ with st.sidebar:
         st.session_state.pop("authenticated_user", None)
         st.session_state.pop("login_logged", None)
         st.session_state.pop("_awake_bound", None)
+        st.session_state.pop("_architect_purge_unlocked", None)
         st.rerun()
 
     st.divider()
@@ -102,6 +105,9 @@ with st.sidebar:
     if os.path.exists(CREATOR_LOGO_PATH):
         st.image(CREATOR_LOGO_PATH, width=76)
     st.caption("Platform Architect: Kaustav Mandal (Associate Scientist)")
+    st.divider()
+    from storage_router.vault_protection import render_architect_clearance_panel
+    render_architect_clearance_panel(current_user)
 
 # 3. MAIN WORKSPACE
 render_opening_banner()
@@ -161,3 +167,4 @@ elif active_module == "🛡️ Operator Audit Log":
         st.dataframe(pd.DataFrame(logs), use_container_width=True)
     else:
         st.info("No audit entries recorded yet.")
+
