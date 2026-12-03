@@ -265,8 +265,9 @@ def render_patient_excel_and_drawer(current_user: dict):
             st.info(
                 f"Freezer: {rec.freezer_location or 'Not set'} | "
                 f"Stored: {labs.get('storage_start_datetime', '-')} -> {labs.get('storage_until_datetime', '-')} | "
-                f"Total Cold-Chain: {labs.get('total_cold_chain_mins', rec.cold_chain_transit_mins)} mins"
+                f"T1 Pre-Spin: {labs.get('timeline1_pre_spin_days', '-')}d | T2 Post-2nd-Spin Cold-Chain: {labs.get('timeline2_post_spin2_to_freezer_mins', rec.cold_chain_transit_mins)} mins"
             )
             _render_evidence_gallery(labs)
 
     db.close()
+

@@ -1,4 +1,4 @@
-﻿import os
+import os
 import streamlit as st
 from datetime import datetime, date, time, timedelta
 from database.models import (
@@ -11,9 +11,12 @@ from app.audit_logger import log_activity
 EVIDENCE_DIR = os.path.join(".temp", "clinical_evidence")
 os.makedirs(EVIDENCE_DIR, exist_ok=True)
 
+STRECK_STABILITY_DAYS = 7
+STRECK_STABILITY_MINS = STRECK_STABILITY_DAYS * 24 * 60
+
 
 def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str, list[str]]:
-    """Checks every clinical, timing, freezer, and baseline lab field with zero exceptions."""
+    """Checks every clinical, 2-timeline stability/cold-chain, freezer, and baseline lab field."""
     missing = []
     if not record_data["patient_anon_id"].strip():
         missing.append("Missing Patient Sample ID")
@@ -36,17 +39,27 @@ def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str
     if not extra_checks.get("storage_duration_days") or extra_checks.get("storage_duration_days", 0) <= 0:
         missing.append("Missing Planned Freezer Storage Duration")
 
-    # Cold-chain & spin timing validations
-    transit_mins = record_data.get("cold_chain_transit_mins")
-    if transit_mins is None or transit_mins < 0:
-        missing.append("Invalid Spin / Cold-Chain Timestamps (1st Spin before Collection)")
-    elif record_data["tube_type"] == "K2-EDTA" and transit_mins > 120:
-        missing.append(f"EDTA Cold-Chain Breach ({transit_mins} mins to 1st Spin > 120 mins)")
+    # Timeline 1: Whole-Blood Pre-Isolation Stability Window (Collection -> 1st Spin)
+    pre_spin_mins = extra_checks.get("pre_spin_mins")
+    if pre_spin_mins is None or pre_spin_mins < 0:
+        missing.append("Invalid Timeline 1 Timestamps (1st Spin before Collection)")
+    elif record_data["tube_type"] == "Streck cfDNA BCT":
+        if pre_spin_mins > STRECK_STABILITY_MINS:
+            days_elapsed = round(pre_spin_mins / 1440.0, 2)
+            missing.append(f"Streck BCT 7-Day Window Exceeded ({days_elapsed} days > 7 days)")
+    else:
+        if pre_spin_mins > 120:
+            missing.append(f"{record_data['tube_type']} Pre-Spin Window Exceeded ({pre_spin_mins} mins > 120 mins)")
 
+    # Timeline 2: Spin-to-Freezer Cold-Chain Window (1st Spin -> 2nd Spin -> -20/-80 Freezer)
     if extra_checks.get("spin1_to_spin2_mins", 0) < 0:
         missing.append("2nd Spin Time cannot be earlier than 1st Spin Time")
-    if extra_checks.get("spin2_to_storage_mins", 0) < 0:
-        missing.append("Freezer Storage Time cannot be earlier than 2nd Spin Time")
+
+    post_spin2_to_freezer = record_data.get("cold_chain_transit_mins")
+    if post_spin2_to_freezer is None or post_spin2_to_freezer < 0:
+        missing.append("Invalid Timeline 2 Timestamps (Freezer Storage before 2nd Spin)")
+    elif post_spin2_to_freezer > 30:
+        missing.append(f"Post-2nd-Spin Plasma Cold-Chain Delay ({post_spin2_to_freezer} mins > 30 mins before freezing)")
 
     if not extra_checks.get("chk_consent"):
         missing.append("Missing Signed Informed Consent Upload")
@@ -146,7 +159,7 @@ def _reset_intake_form_state():
 def render_intake_form(current_user: dict):
     top_l, top_r = st.columns([3, 1.2])
     with top_l:
-        st.caption("All missing fields automatically generate follow-up reminders. Initial 20-Slot Aliquot setup is in Sub-Tab 2.")
+        st.caption("Timeline 1 tracks whole-blood stability (7 days for Streck BCT; 120 mins for EDTA). Timeline 2 starts post-2nd-spin cold-chain into -20/-80 degC.")
     with top_r:
         if st.button("Start Second / Next Patient Entry", type="secondary", use_container_width=True, key="btn_start_next_entry"):
             _reset_intake_form_state()
@@ -168,7 +181,7 @@ def render_intake_form(current_user: dict):
     col_time = c7.time_input("Collection Time", value=time(9, 0), key="intake_col_time")
     tube_type = c8.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST"], key="intake_tube_type")
 
-    st.subheader("B. Phlebotomy, Automated Cold-Chain Timing & Freezer Storage")
+    st.subheader("B. 2-Timeline Processing: Whole-Blood Window & Post-2nd-Spin Freezer Cold-Chain")
     p1, p2, p3 = st.columns(3)
     blood_vol = p1.number_input("Blood Volume Drawn (mL)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
     collected_by = p2.text_input("Blood Taken By (Name)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
@@ -178,24 +191,37 @@ def render_intake_form(current_user: dict):
     isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key="intake_iso_date")
     spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key="intake_spin1_time")
     spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key="intake_spin2_time")
-    storage_time = s4.time_input("Cold Storage Placement Time", value=time(10, 20), key="intake_storage_time")
+    storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), key="intake_storage_time")
 
-    # Automated Cold-Chain Duration Calculation
     dt_collection = datetime.combine(col_date, col_time)
     dt_spin1 = datetime.combine(isolation_date, spin1_time)
     dt_spin2 = datetime.combine(isolation_date, spin2_time)
     dt_storage = datetime.combine(isolation_date, storage_time)
 
-    transit_to_spin1_mins = int(round((dt_spin1 - dt_collection).total_seconds() / 60.0))
+    # Timeline 1: Whole-Blood Pre-Isolation Stability (Collection -> 1st Spin)
+    pre_spin_mins = int(round((dt_spin1 - dt_collection).total_seconds() / 60.0))
+    pre_spin_hours = round(pre_spin_mins / 60.0, 1)
+    pre_spin_days = round(pre_spin_mins / 1440.0, 2)
+
+    # Timeline 2: Dual-Spin & Post-2nd-Spin Cold-Chain into Freezer
     spin1_to_spin2_mins = int(round((dt_spin2 - dt_spin1).total_seconds() / 60.0))
-    spin2_to_storage_mins = int(round((dt_storage - dt_spin2).total_seconds() / 60.0))
-    total_cold_chain_mins = int(round((dt_storage - dt_collection).total_seconds() / 60.0))
+    post_spin2_cold_chain_mins = int(round((dt_storage - dt_spin2).total_seconds() / 60.0))
+
+    if tube_type == "Streck cfDNA BCT":
+        remaining_days = round(STRECK_STABILITY_DAYS - pre_spin_days, 2)
+        t1_label = "Timeline 1: Streck BCT Blood Hold"
+        t1_val = f"{pre_spin_days}d / 7.0d ({pre_spin_hours}h)"
+        t1_note = f"{max(remaining_days, 0)}d stability buffer left" if pre_spin_mins <= STRECK_STABILITY_MINS else "EXCEEDED 7-DAY LIMIT"
+    else:
+        t1_label = f"Timeline 1: {tube_type} Pre-Spin"
+        t1_val = f"{pre_spin_mins} / 120 mins"
+        t1_note = "Within 2h EDTA window" if pre_spin_mins <= 120 else "EXCEEDED 120m LIMIT"
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Collection -> 1st Spin", f"{transit_to_spin1_mins} mins")
+    m1.metric(t1_label, t1_val, delta=t1_note, delta_color="normal" if "EXCEEDED" not in t1_note else "inverse")
     m2.metric("1st Spin -> 2nd Spin", f"{spin1_to_spin2_mins} mins")
-    m3.metric("2nd Spin -> Freezer", f"{spin2_to_storage_mins} mins")
-    m4.metric("Total Bench Cold-Chain", f"{total_cold_chain_mins} mins")
+    m3.metric("Timeline 2: 2nd Spin -> Freezer", f"{post_spin2_cold_chain_mins} mins", delta="Cold-chain starts after 2nd spin")
+    m4.metric("Freezer Cold-Chain Start", dt_storage.strftime("%d-%b %H:%M"))
 
     f1, f2, f3, f4 = st.columns(4)
     freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer"], key="intake_freezer_temp")
@@ -245,14 +271,15 @@ def render_intake_form(current_user: dict):
     grid_data = default_20_slot_grid()
     baseline_details = {
         "plasma_isolation_date": str(isolation_date),
+        "timeline1_pre_spin_mins": pre_spin_mins,
+        "timeline1_pre_spin_days": pre_spin_days,
+        "timeline2_post_spin2_to_freezer_mins": post_spin2_cold_chain_mins,
+        "spin1_to_spin2_mins": spin1_to_spin2_mins,
         "freezer_temp": freezer_temp,
         "freezer_box": freezer_box.strip(),
         "storage_start_datetime": dt_storage.strftime("%Y-%m-%d %H:%M"),
         "storage_until_datetime": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
         "storage_duration_days": int(storage_duration_days),
-        "spin1_to_spin2_mins": spin1_to_spin2_mins,
-        "spin2_to_storage_mins": spin2_to_storage_mins,
-        "total_cold_chain_mins": total_cold_chain_mins,
         "therapy_negative": chk_therapy_negative,
         "Consent": {"checked": chk_consent, "evidence": img_consent},
         "Imaging": {"checked": chk_imaging, "evidence": img_imaging},
@@ -287,7 +314,7 @@ def render_intake_form(current_user: dict):
             "tube_type": tube_type,
             "collected_by": collected_by.strip(),
             "logged_by_email": current_user["email"],
-            "cold_chain_transit_mins": transit_to_spin1_mins,
+            "cold_chain_transit_mins": post_spin2_cold_chain_mins,
             "protocol_used": protocol_used.strip(),
             "first_spin_datetime": dt_spin1,
             "second_spin_datetime": dt_spin2,
@@ -310,8 +337,8 @@ def render_intake_form(current_user: dict):
             "chk_endoscopy": chk_endoscopy,
             "chk_therapy_negative": chk_therapy_negative,
             "storage_duration_days": storage_duration_days,
+            "pre_spin_mins": pre_spin_mins,
             "spin1_to_spin2_mins": spin1_to_spin2_mins,
-            "spin2_to_storage_mins": spin2_to_storage_mins,
         }
         qc_status, missing_list = evaluate_qc_deficiencies(db_payload, extra)
         db_payload["qc_status"] = qc_status
@@ -354,7 +381,7 @@ def render_intake_form(current_user: dict):
                         "cohort": cohort,
                         "freezer_location": full_freezer_loc,
                         "storage_until": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
-                        "notes": f"Transit to Spin1: {transit_to_spin1_mins}m | Total Cold-Chain: {total_cold_chain_mins}m",
+                        "notes": f"T1 Pre-Spin: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin to Freezer: {post_spin2_cold_chain_mins}m",
                     },
                 ))
 
@@ -387,7 +414,8 @@ def render_intake_form(current_user: dict):
 
             st.session_state["_last_saved_patient_banner"] = (
                 f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | "
-                f"Cold-Chain: {total_cold_chain_mins} mins | Click 'Start Second / Next Patient Entry' above to log another patient."
+                f"T1 Blood Hold: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin Cold-Chain: {post_spin2_cold_chain_mins}m | "
+                f"Click 'Start Second / Next Patient Entry' above to log another patient."
             )
             if qc_status == "Complete":
                 st.success(f"Saved {clean_id}! QC Passed 100%. Proceed to Sub-Tab 2 to set up Initial 20-Slot Aliquots.")
