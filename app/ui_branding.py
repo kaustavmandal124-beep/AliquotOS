@@ -1,4 +1,4 @@
-import hmac
+﻿import hmac
 import os
 import base64
 from datetime import datetime
@@ -289,31 +289,7 @@ def apply_plasmadtect_theme():
         [data-testid="stMetricValue"] {
             color: #0F5C66 !important;
         }
-        /* Unify scrolling at the root window level for Android WebView */
-html, body {
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
-    height: auto !important;
-    min-height: 100% !important;
-    overscroll-behavior-y: none !important;
-    -webkit-overflow-scrolling: touch !important;
-}
-.stApp,
-[data-testid="stAppViewContainer"],
-[data-testid="stAppViewBlockContainer"],
-[data-testid="stMain"],
-section.main {
-    overflow: visible !important;
-    height: auto !important;
-    max-height: none !important;
-    position: static !important;
-}
-[data-testid="stHeader"] {
-    position: sticky !important;
-    top: 0 !important;
-    z-index: 999 !important;
-}
-</style>
+        </style>
         """,
         unsafe_allow_html=True,
     )
@@ -343,10 +319,10 @@ def render_opening_banner():
                 {comp_img_html}
                 <div>
                     <span class="aliquot-banner-title" style="display:block; color:#FFFFFF !important; font-size:22px; font-weight:800; line-height:1.2;">
-                        PlasmaDtect Pvt. Ltd. — AliquotOS
+                        PlasmaDtect Pvt. Ltd. â€” AliquotOS
                     </span>
                     <span class="aliquot-banner-sub" style="display:block; color:#FBECEB !important; font-size:12.5px; margin-top:3px;">
-                        Liquid Biopsy • ctDNA Methylation • Clinical Biobanking &amp; Molecular Suite
+                        Liquid Biopsy â€¢ ctDNA Methylation â€¢ Clinical Biobanking &amp; Molecular Suite
                     </span>
                 </div>
             </div>
@@ -370,7 +346,7 @@ def render_opening_banner():
     )
 
 
-@st.dialog("🔔 AliquotOS — Active Lab Goals & Reminders", width="small")
+@st.dialog("ðŸ”” AliquotOS â€” Active Lab Goals & Reminders", width="small")
 def show_goals_reminders_popup(current_user: dict):
     """Compact pop-up modal showing scheduled lab goals, reminders, and flagged clinical QC items."""
     db = SessionLocal()
@@ -391,15 +367,15 @@ def show_goals_reminders_popup(current_user: dict):
     st.markdown(f"**Operator:** `{current_user['name']}` ({datetime.now().strftime('%d %b %Y, %H:%M')})")
     st.divider()
 
-    st.markdown("#### 📅 Upcoming Lab Goals & Reminders")
+    st.markdown("#### ðŸ“… Upcoming Lab Goals & Reminders")
     if not active_goals:
         st.caption("No pending goals or scheduled lab reminders right now.")
     else:
         for g in active_goals:
-            badge = "🔴" if g.urgency == "Critical" else ("🟠" if g.urgency == "High" else "🟢")
+            badge = "ðŸ”´" if g.urgency == "Critical" else ("ðŸŸ " if g.urgency == "High" else "ðŸŸ¢")
             c1, c2 = st.columns([3.2, 1.1])
             c1.markdown(
-                f"{badge} **{g.title}**<br><small>{g.owner_email} • {g.start_time.strftime('%d %b %H:%M')}</small>",
+                f"{badge} **{g.title}**<br><small>{g.owner_email} â€¢ {g.start_time.strftime('%d %b %H:%M')}</small>",
                 unsafe_allow_html=True,
             )
             if c2.button("Done", key=f"pop_done_{g.id}"):
@@ -409,7 +385,7 @@ def show_goals_reminders_popup(current_user: dict):
 
     if flagged_clin:
         st.divider()
-        st.markdown("#### ⚠️ Incomplete Clinical QC Records")
+        st.markdown("#### âš ï¸ Incomplete Clinical QC Records")
         for fc in flagged_clin:
             st.warning(f"**{fc.patient_anon_id}** ({fc.cohort}): {fc.missing_fields_summary}")
 
@@ -431,7 +407,7 @@ def render_login_gate() -> dict | None:
         st.markdown(
             """
             <div style="background:#F4F9FA; padding:18px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
-                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS — Authorized Operator Sign-In</h3>
+                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS â€” Authorized Operator Sign-In</h3>
                 <p style="font-size:13px; color:#142022; margin-bottom:0;">
                     Data changes are logged with the selected operator name. Note: this interim version uses a shared lab passcode; individual sign-in arrives with AliquotOS v2.
                 </p>
@@ -504,5 +480,6 @@ def keep_session_awake():
         height=0,
         width=0,
     )
+
 
 
