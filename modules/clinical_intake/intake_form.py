@@ -1,9 +1,11 @@
-import os
+﻿import os
 import streamlit as st
-from datetime import datetime, date
-from database.models import SessionLocal, ClinicalIntakeRecord, default_20_slot_grid
+from datetime import datetime, date, time, timedelta
+from database.models import (
+    SessionLocal, ClinicalIntakeRecord, BioEntity, CalendarGoalEvent,
+    default_20_slot_grid, backup_after_commit
+)
 from storage_router.vault_router import MultiAccountVaultRouter
-from database.models import backup_after_commit
 from app.audit_logger import log_activity
 
 EVIDENCE_DIR = os.path.join(".temp", "clinical_evidence")
@@ -11,11 +13,16 @@ os.makedirs(EVIDENCE_DIR, exist_ok=True)
 
 
 def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str, list[str]]:
+    """Checks every clinical, timing, freezer, and baseline lab field with zero exceptions."""
     missing = []
     if not record_data["patient_anon_id"].strip():
-        missing.append("Missing Patient Anonymized ID")
+        missing.append("Missing Patient Sample ID")
     if not record_data["patient_name"].strip():
-        missing.append("Missing Patient Name")
+        missing.append("Missing Patient Full Name")
+    if not record_data.get("age"):
+        missing.append("Missing Patient Age")
+    if not record_data.get("sex"):
+        missing.append("Missing Patient Sex")
     if record_data["blood_volume_ml"] <= 0:
         missing.append("Blood Volume must be > 0 mL")
     elif record_data["blood_volume_ml"] < 6.0:
@@ -24,11 +31,22 @@ def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str
         missing.append("Missing Phlebotomist / Collector Name")
     if not record_data["protocol_used"].strip():
         missing.append("Missing Processing Protocol")
+    if not record_data.get("freezer_location", "").strip():
+        missing.append("Missing Freezer Unit / Rack / Box Location")
+    if not extra_checks.get("storage_duration_days") or extra_checks.get("storage_duration_days", 0) <= 0:
+        missing.append("Missing Planned Freezer Storage Duration")
 
-    if record_data["cold_chain_transit_mins"] is None:
-        missing.append("Missing Cold-Chain Transit Time (mins)")
-    elif record_data["tube_type"] == "K2-EDTA" and record_data["cold_chain_transit_mins"] > 120:
-        missing.append(f"EDTA Cold-Chain Breach ({record_data['cold_chain_transit_mins']} mins > 120 mins)")
+    # Cold-chain & spin timing validations
+    transit_mins = record_data.get("cold_chain_transit_mins")
+    if transit_mins is None or transit_mins < 0:
+        missing.append("Invalid Spin / Cold-Chain Timestamps (1st Spin before Collection)")
+    elif record_data["tube_type"] == "K2-EDTA" and transit_mins > 120:
+        missing.append(f"EDTA Cold-Chain Breach ({transit_mins} mins to 1st Spin > 120 mins)")
+
+    if extra_checks.get("spin1_to_spin2_mins", 0) < 0:
+        missing.append("2nd Spin Time cannot be earlier than 1st Spin Time")
+    if extra_checks.get("spin2_to_storage_mins", 0) < 0:
+        missing.append("Freezer Storage Time cannot be earlier than 2nd Spin Time")
 
     if not extra_checks.get("chk_consent"):
         missing.append("Missing Signed Informed Consent Upload")
@@ -84,47 +102,109 @@ def _criterion_widget(label: str, key_prefix: str, needs_value: bool = True, pla
         if needs_value:
             val = st.text_input(f"{label} Value / Brief", placeholder=placeholder, key=f"{key_prefix}_val")
         if allow_multiple:
-            ups = st.file_uploader(f"Upload {label} (Multiple)", type=["png", "jpg", "jpeg", "pdf"], accept_multiple_files=True, key=f"{key_prefix}_mup")
+            ups = st.file_uploader(
+                f"Upload {label} (Multiple)",
+                type=["png", "jpg", "jpeg", "pdf"],
+                accept_multiple_files=True,
+                key=f"{key_prefix}_mup",
+            )
             files = _save_files(ups, key_prefix)
             cam = st.camera_input(f"Snap {label}", key=f"{key_prefix}_cam")
             if cam:
                 files.extend(_save_files([cam], f"{key_prefix}_cam"))
         else:
-            mode = st.radio(f"{label} Source", ["Upload File", "Use Camera"], horizontal=True, key=f"{key_prefix}_md", label_visibility="collapsed")
-            photo = st.camera_input(f"Snap {label}", key=f"{key_prefix}_cam") if mode == "Use Camera" else st.file_uploader(f"Attach {label}", type=["png", "jpg", "jpeg", "pdf"], key=f"{key_prefix}_up")
+            mode = st.radio(
+                f"{label} Source",
+                ["Upload File", "Use Camera"],
+                horizontal=True,
+                key=f"{key_prefix}_md",
+                label_visibility="collapsed",
+            )
+            photo = (
+                st.camera_input(f"Snap {label}", key=f"{key_prefix}_cam")
+                if mode == "Use Camera"
+                else st.file_uploader(f"Attach {label}", type=["png", "jpg", "jpeg", "pdf"], key=f"{key_prefix}_up")
+            )
             files = _save_files(photo, key_prefix)
         if files:
             st.caption(f"Saved {len(files)} file(s)")
     return checked, val, files
 
 
+def _reset_intake_form_state():
+    """Clears all intake widgets so the operator can start the second/next patient entry immediately."""
+    prefixes = (
+        "intake_", "cbc_", "lft_", "hiv_", "hcv_", "hbv_", "cea_", "ca199_",
+        "biopsy_", "consent_", "imaging_", "endoscopy_", "therapy_neg_chk", "excl_"
+    )
+    for k in list(st.session_state.keys()):
+        if k.startswith(prefixes):
+            st.session_state.pop(k, None)
+    st.session_state.pop("_last_saved_patient_banner", None)
+
+
 def render_intake_form(current_user: dict):
+    top_l, top_r = st.columns([3, 1.2])
+    with top_l:
+        st.caption("All missing fields automatically generate follow-up reminders. Initial 20-Slot Aliquot setup is in Sub-Tab 2.")
+    with top_r:
+        if st.button("Start Second / Next Patient Entry", type="secondary", use_container_width=True, key="btn_start_next_entry"):
+            _reset_intake_form_state()
+            st.rerun()
+
+    if st.session_state.get("_last_saved_patient_banner"):
+        st.success(st.session_state["_last_saved_patient_banner"])
+
     st.subheader("A. Patient & Cohort Identification")
     c1, c2, c3, c4 = st.columns(4)
-    anon_id = c1.text_input("Patient Anonymized ID *", placeholder="e.g., PD-CRC-001")
-    patient_name = c2.text_input("Patient Full Name *")
-    cohort = c3.selectbox("Patient Cohort *", ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control"])
-    age = c4.number_input("Age (Years)", min_value=1, max_value=120, value=50)
+    anon_id = c1.text_input("Patient Sample ID", placeholder="e.g., PD-CRC-001", key="intake_anon_id")
+    patient_name = c2.text_input("Patient Full Name", key="intake_patient_name")
+    cohort = c3.selectbox("Patient Cohort", ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control"], key="intake_cohort")
+    age = c4.number_input("Age (Years)", min_value=1, max_value=120, value=50, key="intake_age")
 
     c5, c6, c7, c8 = st.columns(4)
-    sex = c5.selectbox("Sex", ["Male", "Female", "Other"])
-    col_date = c6.date_input("Collection Date *", value=date.today())
-    col_time = c7.time_input("Collection Time *", value=datetime.now().time())
-    tube_type = c8.selectbox("Tube Type *", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST"])
+    sex = c5.selectbox("Sex", ["Male", "Female", "Other"], key="intake_sex")
+    col_date = c6.date_input("Collection Date", value=date.today(), key="intake_col_date")
+    col_time = c7.time_input("Collection Time", value=time(9, 0), key="intake_col_time")
+    tube_type = c8.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST"], key="intake_tube_type")
 
-    st.subheader("B. Phlebotomy, Cold-Chain, Plasma Isolation & Dual-Spin Processing")
-    p1, p2, p3, p4 = st.columns(4)
-    blood_vol = p1.number_input("Blood Volume Drawn (mL) *", min_value=0.0, max_value=50.0, value=10.0, step=0.5)
-    collected_by = p2.text_input("Blood Taken By (Name) *", placeholder="Phlebotomist / Nurse")
-    transit_mins = p3.number_input("Cold-Chain Transit Time (mins)", min_value=0, max_value=1440, value=45)
-    protocol_used = p4.text_input("Processing Protocol *", value="SOP-PLASMA-2SPIN-v1")
+    st.subheader("B. Phlebotomy, Automated Cold-Chain Timing & Freezer Storage")
+    p1, p2, p3 = st.columns(3)
+    blood_vol = p1.number_input("Blood Volume Drawn (mL)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
+    collected_by = p2.text_input("Blood Taken By (Name)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
+    protocol_used = p3.text_input("Processing Protocol", value="SOP-PLASMA-2SPIN-v1", key="intake_protocol")
 
-    s1, s2, s3, s4, s5 = st.columns(5)
-    isolation_date = s1.date_input("Plasma Isolation Date *", value=col_date)
-    spin1_time = s2.time_input("1st Spin Time (1600g)", value=datetime.now().time())
-    spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=datetime.now().time())
-    storage_time = s4.time_input("-80°C Cold Storage Time", value=datetime.now().time())
-    freezer_loc = s5.text_input("Freezer / Rack / Box ID", placeholder="F1-R2-Box04")
+    s1, s2, s3, s4 = st.columns(4)
+    isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key="intake_iso_date")
+    spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key="intake_spin1_time")
+    spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key="intake_spin2_time")
+    storage_time = s4.time_input("Cold Storage Placement Time", value=time(10, 20), key="intake_storage_time")
+
+    # Automated Cold-Chain Duration Calculation
+    dt_collection = datetime.combine(col_date, col_time)
+    dt_spin1 = datetime.combine(isolation_date, spin1_time)
+    dt_spin2 = datetime.combine(isolation_date, spin2_time)
+    dt_storage = datetime.combine(isolation_date, storage_time)
+
+    transit_to_spin1_mins = int(round((dt_spin1 - dt_collection).total_seconds() / 60.0))
+    spin1_to_spin2_mins = int(round((dt_spin2 - dt_spin1).total_seconds() / 60.0))
+    spin2_to_storage_mins = int(round((dt_storage - dt_spin2).total_seconds() / 60.0))
+    total_cold_chain_mins = int(round((dt_storage - dt_collection).total_seconds() / 60.0))
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Collection -> 1st Spin", f"{transit_to_spin1_mins} mins")
+    m2.metric("1st Spin -> 2nd Spin", f"{spin1_to_spin2_mins} mins")
+    m3.metric("2nd Spin -> Freezer", f"{spin2_to_storage_mins} mins")
+    m4.metric("Total Bench Cold-Chain", f"{total_cold_chain_mins} mins")
+
+    f1, f2, f3, f4 = st.columns(4)
+    freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer"], key="intake_freezer_temp")
+    freezer_box = f2.text_input("Freezer / Rack / Box ID", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
+    storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key="intake_storage_days")
+    storage_until_dt = dt_storage + timedelta(days=int(storage_duration_days))
+    f4.text_input("Stored From -> Until (Auto)", value=f"{dt_storage.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
+
+    full_freezer_loc = f"{freezer_temp} | {freezer_box.strip()}" if freezer_box.strip() else ""
 
     st.subheader("C. Baseline Inclusion / Exclusion Criteria")
     r1_1, r1_2, r1_3, r1_4 = st.columns(4)
@@ -159,24 +239,20 @@ def render_intake_form(current_user: dict):
         chk_therapy_negative = st.checkbox("Therapy Negative (Treatment-Naive)", key="therapy_neg_chk")
 
     ex1, ex2 = st.columns([1, 3])
-    exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?")
-    exclusion_notes = ex2.text_input("Exclusion / Clinical Notes (if any)")
+    exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?", key="excl_chk")
+    exclusion_notes = ex2.text_input("Exclusion / Clinical Notes (if any)", key="excl_notes")
 
-    st.subheader("D. Initial 20-Slot Aliquot Naming & Volume Setup")
-    st.caption("Slot 1 = Tissue | Slot 2 = Buffy Coat | Slots 3–20 = Plasma Aliquots 1–18")
     grid_data = default_20_slot_grid()
-    g_cols = st.columns(5)
-    for idx in range(1, 21):
-        slot_key = f"Slot_{idx}"
-        with g_cols[(idx - 1) % 5]:
-            lbl = st.text_input(f"Slot {idx}", value=grid_data[slot_key]["label"], key=f"new_lbl_{idx}")
-            vol = st.number_input("Vol (uL)", min_value=0, max_value=5000, value=500 if 3 <= idx <= 10 else 0, step=50, key=f"new_vol_{idx}")
-            grid_data[slot_key]["label"] = lbl
-            grid_data[slot_key]["volume_ul"] = vol
-            grid_data[slot_key]["status"] = "Stored" if vol > 0 else "Empty"
-
     baseline_details = {
         "plasma_isolation_date": str(isolation_date),
+        "freezer_temp": freezer_temp,
+        "freezer_box": freezer_box.strip(),
+        "storage_start_datetime": dt_storage.strftime("%Y-%m-%d %H:%M"),
+        "storage_until_datetime": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
+        "storage_duration_days": int(storage_duration_days),
+        "spin1_to_spin2_mins": spin1_to_spin2_mins,
+        "spin2_to_storage_mins": spin2_to_storage_mins,
+        "total_cold_chain_mins": total_cold_chain_mins,
         "therapy_negative": chk_therapy_negative,
         "Consent": {"checked": chk_consent, "evidence": img_consent},
         "Imaging": {"checked": chk_imaging, "evidence": img_imaging},
@@ -192,7 +268,13 @@ def render_intake_form(current_user: dict):
     }
     grid_data["_baseline_lab_values"] = baseline_details
 
-    if st.button("Save Clinical Intake & Run QC Check", type="primary"):
+    b_save, b_next = st.columns([2, 1])
+    save_clicked = b_save.button("Save Clinical Intake & Run QC Check", type="primary", use_container_width=True)
+    if b_next.button("Clear & Start Second Entry", type="secondary", use_container_width=True, key="btn_bottom_next_entry"):
+        _reset_intake_form_state()
+        st.rerun()
+
+    if save_clicked:
         db = SessionLocal()
         db_payload = {
             "patient_anon_id": anon_id.strip(),
@@ -200,17 +282,17 @@ def render_intake_form(current_user: dict):
             "age": age,
             "sex": sex,
             "cohort": cohort,
-            "collection_datetime": datetime.combine(col_date, col_time),
+            "collection_datetime": dt_collection,
             "blood_volume_ml": blood_vol,
             "tube_type": tube_type,
             "collected_by": collected_by.strip(),
             "logged_by_email": current_user["email"],
-            "cold_chain_transit_mins": transit_mins,
+            "cold_chain_transit_mins": transit_to_spin1_mins,
             "protocol_used": protocol_used.strip(),
-            "first_spin_datetime": datetime.combine(isolation_date, spin1_time),
-            "second_spin_datetime": datetime.combine(isolation_date, spin2_time),
-            "cold_storage_datetime": datetime.combine(isolation_date, storage_time),
-            "freezer_location": freezer_loc.strip(),
+            "first_spin_datetime": dt_spin1,
+            "second_spin_datetime": dt_spin2,
+            "cold_storage_datetime": dt_storage,
+            "freezer_location": full_freezer_loc,
             "chk_cbc": chk_cbc,
             "chk_lft": chk_lft,
             "chk_hiv": chk_hiv,
@@ -223,36 +305,96 @@ def render_intake_form(current_user: dict):
             "exclusion_notes": exclusion_notes,
             "aliquot_grid": grid_data,
         }
-        extra = {"chk_consent": chk_consent, "chk_endoscopy": chk_endoscopy, "chk_therapy_negative": chk_therapy_negative}
+        extra = {
+            "chk_consent": chk_consent,
+            "chk_endoscopy": chk_endoscopy,
+            "chk_therapy_negative": chk_therapy_negative,
+            "storage_duration_days": storage_duration_days,
+            "spin1_to_spin2_mins": spin1_to_spin2_mins,
+            "spin2_to_storage_mins": spin2_to_storage_mins,
+        }
         qc_status, missing_list = evaluate_qc_deficiencies(db_payload, extra)
         db_payload["qc_status"] = qc_status
         db_payload["missing_fields_summary"] = "; ".join(missing_list) if missing_list else "All Baseline Criteria Verified"
 
-        if db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=anon_id.strip()).first():
-            st.error(f"Patient ID {anon_id.strip()} already exists. Nothing was saved.")
+        if not anon_id.strip():
+            st.error("Patient Sample ID cannot be empty.")
             db.close()
             return
+
+        if db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=anon_id.strip()).first():
+            st.error(f"Patient ID {anon_id.strip()} already exists. Use Sub-Tab 4 (Patient Master Editor) to update it.")
+            db.close()
+            return
+
         vault_json = {k: v for k, v in db_payload.items() if k != "patient_name"}
         vault_json["baseline_lab_values"] = baseline_details
         vault_ref = MultiAccountVaultRouter.sync_payload(
             "CLINICAL",
-            f"{anon_id.strip() or 'UNASSIGNED'}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-            vault_json
+            f"{anon_id.strip()}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+            vault_json,
         )
         db_payload["gdrive_clinical_file_id"] = vault_ref
 
         try:
             db.add(ClinicalIntakeRecord(**db_payload))
+
+            clean_id = anon_id.strip()
+            parent_reg_id = f"{clean_id}-RAW"
+            if not db.query(BioEntity).filter_by(registry_id=parent_reg_id).first():
+                db.add(BioEntity(
+                    registry_id=parent_reg_id,
+                    name=f"{clean_id} ({patient_name.strip()}) - Primary {tube_type}",
+                    entity_type="Primary_Clinical_Sample",
+                    project_name=f"{cohort}_Liquid_Biopsy",
+                    parent_id=None,
+                    metadata_json={
+                        "patient_anon_id": clean_id,
+                        "patient_name": patient_name.strip(),
+                        "cohort": cohort,
+                        "freezer_location": full_freezer_loc,
+                        "storage_until": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
+                        "notes": f"Transit to Spin1: {transit_to_spin1_mins}m | Total Cold-Chain: {total_cold_chain_mins}m",
+                    },
+                ))
+
+            # Reminder for ANY missing field
+            if missing_list:
+                db.add(CalendarGoalEvent(
+                    owner_email=current_user["email"],
+                    title=f"Missing Data Alert [{clean_id} - {patient_name.strip()}]: {'; '.join(missing_list)[:130]}",
+                    event_category="Clinical_QC_Reminder",
+                    start_time=datetime.now() + timedelta(hours=2),
+                    end_time=datetime.now() + timedelta(hours=3),
+                    status="Pending",
+                    urgency="Critical",
+                ))
+
+            # Reminder when planned freezer storage duration expires
+            db.add(CalendarGoalEvent(
+                owner_email=current_user["email"],
+                title=f"Freezer Storage Review Due [{clean_id}]: {full_freezer_loc or 'Unassigned Freezer'} ({storage_duration_days}d completed)",
+                event_category="Freezer_Storage_Expiry",
+                start_time=storage_until_dt,
+                end_time=storage_until_dt + timedelta(hours=1),
+                status="Pending",
+                urgency="High",
+            ))
+
             db.commit()
             backup_after_commit()
-            log_activity(current_user, "CREATE", "Clinical_Intake",
-                         f"Created intake {anon_id.strip()} (cohort {cohort}, QC {qc_status}).")
+            log_activity(current_user, "CREATE", "Clinical_Intake", f"Created intake {clean_id} (QC {qc_status}).")
+
+            st.session_state["_last_saved_patient_banner"] = (
+                f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | "
+                f"Cold-Chain: {total_cold_chain_mins} mins | Click 'Start Second / Next Patient Entry' above to log another patient."
+            )
             if qc_status == "Complete":
-                st.success(f"Saved {anon_id}! QC Passed 100%. Synced to {vault_ref}")
+                st.success(f"Saved {clean_id}! QC Passed 100%. Proceed to Sub-Tab 2 to set up Initial 20-Slot Aliquots.")
             elif qc_status == "Excluded":
-                st.warning(f"Saved {anon_id} as EXCLUDED. Synced to {vault_ref}")
+                st.warning(f"Saved {clean_id} as EXCLUDED.")
             else:
-                st.error(f"Saved {anon_id} with QC DEFICIENCIES for {current_user['email']}:\n- " + "\n- ".join(missing_list))
+                st.error(f"Saved {clean_id} with {len(missing_list)} missing item(s) added to Reminders:\n- " + "\n- ".join(missing_list))
         except Exception as e:
             db.rollback()
             st.error(f"Database error: {e}")

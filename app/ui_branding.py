@@ -59,7 +59,11 @@ def _img_to_base64(path: str) -> str:
     return ""
 
 
+from app.banners_and_contrast import inject_banner_and_contrast_css, render_clean_top_banner
+
+
 def apply_plasmadtect_theme():
+    inject_banner_and_contrast_css()
     """High-contrast White (#FFFFFF), Deep Teal (#0F5C66), and Matte Brick-Red (#A63A32) theme."""
     st.markdown(
         """
@@ -296,6 +300,10 @@ def apply_plasmadtect_theme():
 
 
 def render_opening_banner():
+    render_clean_top_banner()
+    return
+
+def _legacy_render_opening_banner():
     """Renders the responsive Matte Brick-Red AliquotOS header + Architect badge."""
     comp_b64 = _img_to_base64(COMPANY_LOGO_PATH)
     creat_b64 = _img_to_base64(CREATOR_LOGO_PATH)
@@ -417,7 +425,7 @@ def render_login_gate() -> dict | None:
         )
         st.write("")
         member_names = [m["name"] for m in TEAM_ROSTER]
-        selected_name = st.selectbox("Select Your Name *", member_names, index=2)
+        selected_name = st.selectbox("Select Your Name", member_names, index=2)
         member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
 
         st.markdown(
@@ -432,7 +440,7 @@ def render_login_gate() -> dict | None:
         )
         email_input = st.text_input("Operator Email", value=member_info["email"], disabled=True)
         passcode = st.text_input(
-            "Lab Session Passcode *",
+            "Lab Session Passcode",
             type="password",
             placeholder="Enter lab passcode",
         )
@@ -480,6 +488,9 @@ def keep_session_awake():
         height=0,
         width=0,
     )
+
+
+
 
 
 
