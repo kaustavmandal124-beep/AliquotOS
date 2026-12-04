@@ -1,4 +1,4 @@
-import os
+﻿import os
 import streamlit as st
 from datetime import datetime, date, time, timedelta
 from database.models import (
@@ -7,6 +7,7 @@ from database.models import (
 )
 from storage_router.vault_router import MultiAccountVaultRouter
 from app.audit_logger import log_activity
+from app.pii_crypto import encrypt_pii, is_visitor_session
 
 EVIDENCE_DIR = os.path.join(".temp", "clinical_evidence")
 os.makedirs(EVIDENCE_DIR, exist_ok=True)
@@ -305,7 +306,7 @@ def render_intake_form(current_user: dict):
         db = SessionLocal()
         db_payload = {
             "patient_anon_id": anon_id.strip(),
-            "patient_name": patient_name.strip(),
+            "patient_name": encrypt_pii(patient_name.strip()),
             "age": age,
             "sex": sex,
             "cohort": cohort,
@@ -377,7 +378,7 @@ def render_intake_form(current_user: dict):
                     parent_id=None,
                     metadata_json={
                         "patient_anon_id": clean_id,
-                        "patient_name": patient_name.strip(),
+                        "patient_name": encrypt_pii(patient_name.strip()),
                         "cohort": cohort,
                         "freezer_location": full_freezer_loc,
                         "storage_until": storage_until_dt.strftime("%Y-%m-%d %H:%M"),

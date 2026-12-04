@@ -6,6 +6,7 @@ from database.models import (
     SessionLocal, ClinicalIntakeRecord, BioEntity, backup_after_commit
 )
 from app.audit_logger import log_activity
+from app.pii_crypto import encrypt_pii, render_pii, is_visitor_session
 from modules.clinical_intake.intake_form import evaluate_qc_deficiencies, _save_files
 
 PROJECT_COLOR_PALETTE = {
@@ -101,7 +102,7 @@ def render_patient_excel_and_drawer(current_user: dict):
         )
         chosen_color = b3.selectbox("Project Color Tag", list(PROJECT_COLOR_PALETTE.keys()), key="bulk_proj_color")
 
-        sample_choices = [f"{r.patient_anon_id} ({r.patient_name} - {r.cohort})" for r in records]
+        sample_choices = [f"{r.patient_anon_id} ({render_pii(r.patient_name, r.patient_anon_id, current_user)} - {r.cohort})" for r in records]
         selected_samples = st.multiselect(
             "Select Samples to Club into This Project / Stage",
             sample_choices,
@@ -210,7 +211,7 @@ def render_patient_excel_and_drawer(current_user: dict):
             "Project / Stage": p_club,
             "Color Tag": p_col.split(" (")[0],
             "Stage Description": p_note,
-            "Patient Name": r.patient_name,
+            "Patient Name": render_pii(r.patient_name, r.patient_anon_id, current_user),
             "Cohort": r.cohort,
             "Age/Sex": f"{r.age}/{r.sex}",
             "Blood (mL)": r.blood_volume_ml,
@@ -284,7 +285,7 @@ def render_patient_excel_and_drawer(current_user: dict):
                         </span>
                     </div>
                     <div style="font-size:18px; font-weight:800; color:#0F5C66; margin-top:4px;">
-                        {rec.patient_anon_id} - {rec.patient_name}
+                        {rec.patient_anon_id} - {render_pii(rec.patient_name, rec.patient_anon_id, current_user)}
                     </div>
                     <div style="font-size:12.5px; color:#142022; margin-top:3px;">
                         Cohort: <b>{rec.cohort}</b> | Age/Sex: <b>{rec.age}/{rec.sex}</b> | QC: <b>{rec.qc_status}</b>
@@ -319,7 +320,7 @@ def render_patient_excel_and_drawer(current_user: dict):
 
                 st.markdown("#### Edit Remaining Patient & Lab Details")
                 e1, e2 = st.columns(2)
-                new_name = e1.text_input("Patient Full Name", value=rec.patient_name or "")
+                new_name = e1.text_input("Patient Full Name", value=render_pii(rec.patient_name, rec.patient_anon_id, current_user))
                 cohorts = ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control"]
                 new_cohort = e2.selectbox(
                     "Cohort",
@@ -369,7 +370,7 @@ def render_patient_excel_and_drawer(current_user: dict):
                 )
 
                 if st.form_submit_button("Save Project, Details & Photos", type="primary", use_container_width=True):
-                    rec.patient_name = new_name.strip()
+                    rec.patient_name = encrypt_pii(new_name.strip()) if not is_visitor_session(current_user) else rec.patient_name
                     rec.cohort = new_cohort
                     rec.age = int(new_age)
                     rec.freezer_location = new_freezer.strip()

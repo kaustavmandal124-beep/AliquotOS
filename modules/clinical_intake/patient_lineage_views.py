@@ -1,4 +1,5 @@
-﻿from datetime import datetime, timedelta
+﻿from app.pii_crypto import render_pii
+from datetime import datetime, timedelta
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -30,7 +31,7 @@ def render_internal_roster_and_lineage(current_user: dict):
     for r in records:
         if sel_cohort != "All Cohorts" and r.cohort != sel_cohort:
             continue
-        blob = f"{r.patient_anon_id} {r.patient_name} {r.collected_by} {r.freezer_location}".lower()
+        blob = f"{r.patient_anon_id} {render_pii(r.patient_name, r.patient_anon_id, current_user)} {r.collected_by} {r.freezer_location}".lower()
         if search_q.strip() and search_q.strip().lower() not in blob:
             continue
         filtered.append(r)
@@ -39,7 +40,7 @@ def render_internal_roster_and_lineage(current_user: dict):
     for r in filtered:
         roster_rows.append({
             "Sample ID": r.patient_anon_id,
-            "Patient Name": r.patient_name,
+            "Patient Name": render_pii(r.patient_name, r.patient_anon_id, current_user),
             "Age/Sex": f"{r.age or '-'} / {r.sex or '-'}",
             "Cohort": r.cohort,
             "Collected": r.collection_datetime.strftime("%d-%b-%Y %H:%M") if r.collection_datetime else "-",
@@ -56,7 +57,7 @@ def render_internal_roster_and_lineage(current_user: dict):
     st.divider()
     st.markdown("### Patient Sample Ancestry: Parent Sample  Child Derivatives & Reminders")
 
-    id_options = [f"{r.patient_anon_id}  {r.patient_name} ({r.cohort})" for r in filtered]
+    id_options = [f"{r.patient_anon_id}  {render_pii(r.patient_name, r.patient_anon_id, current_user)} ({r.cohort})" for r in filtered]
     if not id_options:
         db.close()
         return
@@ -271,4 +272,5 @@ def render_anonymised_cohort_tab(current_user: dict):
         mime="text/csv",
         type="primary",
     )
+
 

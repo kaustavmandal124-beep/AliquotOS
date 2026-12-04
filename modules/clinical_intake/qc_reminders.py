@@ -1,8 +1,9 @@
-import streamlit as st
+﻿import streamlit as st
 import pandas as pd
 from datetime import datetime
 from database.models import SessionLocal, ClinicalIntakeRecord
 from storage_router.vault_router import MultiAccountVaultRouter
+from app.pii_crypto import render_pii
 
 
 def render_qc_reminders(current_user: dict):
@@ -20,7 +21,7 @@ def render_qc_reminders(current_user: dict):
         labs = (r.aliquot_grid or {}).get("_baseline_lab_values", {})
         rows.append({
             "Anon ID": r.patient_anon_id,
-            "Patient Name": r.patient_name if current_user["role"] != "Viewer" else "***MASKED***",
+            "Patient Name": render_pii(r.patient_name, r.patient_anon_id, current_user),
             "Cohort": r.cohort,
             "Isolation Date": labs.get("plasma_isolation_date", "-"),
             "Vol (mL)": r.blood_volume_ml,

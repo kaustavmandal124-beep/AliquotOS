@@ -50,6 +50,12 @@ TEAM_ROSTER = [
         "role": "Associate",
         "email": "grantsplasmadtect@gmail.com",
     },
+    {
+        "name": "External Visitor / Observer (Anonymized Mode)",
+        "title": "Read-Only De-Identified View (Zero Patient PII)",
+        "role": "Visitor_Observer",
+        "email": "visitor.observer@plasmadtect.local",
+    },
 ]
 
 
@@ -62,18 +68,19 @@ def _img_to_base64(path: str) -> str:
 
 
 def apply_plasmadtect_theme():
-    """Delegates all banner, alert, modal, and contrast rules to app/banners_and_contrast.py."""
     inject_banner_and_contrast_css()
 
 
 def render_opening_banner():
-    """Renders the unified responsive PlasmaDtect / AliquotOS banner."""
     render_clean_top_banner()
+    if st.session_state.get("authenticated_user", {}).get("role") == "Visitor_Observer":
+        st.warning(
+            "VISITOR / OBSERVER PRIVACY MODE ACTIVE: All patient names, clinical consent scans, and personal identifiers are encrypted and hidden."
+        )
 
 
 @st.dialog("AliquotOS - Active Lab Goals & Reminders", width="small")
 def show_goals_reminders_popup(current_user: dict):
-    """High-contrast pop-up modal showing scheduled lab goals, reminders, and flagged clinical QC items."""
     db = SessionLocal()
     active_goals = (
         db.query(CalendarGoalEvent)
@@ -102,7 +109,7 @@ def show_goals_reminders_popup(current_user: dict):
                 f"**{badge} {g.title}**<br><small>{g.owner_email} | {g.start_time.strftime('%d %b %H:%M')}</small>",
                 unsafe_allow_html=True,
             )
-            if c2.button("Done", key=f"pop_done_{g.id}"):
+            if current_user.get("role") != "Visitor_Observer" and c2.button("Done", key=f"pop_done_{g.id}"):
                 g.status = "Completed"
                 db.commit()
                 st.rerun()
@@ -120,19 +127,18 @@ def show_goals_reminders_popup(current_user: dict):
 
 
 def render_login_gate() -> dict | None:
-    """Blocks access to all lab modules until an authorized team member logs in."""
     if st.session_state.get("authenticated_user"):
         return st.session_state["authenticated_user"]
 
     render_opening_banner()
-    _, col_center, _ = st.columns([1, 1.4, 1])
+    _, col_center, _ = st.columns([1, 1.45, 1])
     with col_center:
         st.markdown(
             """
             <div style="background:#F4F9FA; padding:18px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
-                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS - Authorized Operator Sign-In</h3>
+                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS - Authorized Operator &amp; Visitor Sign-In</h3>
                 <p style="font-size:13px; color:#142022; margin-bottom:0;">
-                    All clinical entries, freezer modifications, and protocol edits are stamped with your operator identity and synced to the PlasmaDtect Audit Vault.
+                    Select your operator profile for full encrypted-key access, or choose <b>External Visitor / Observer</b> when guests are present to mask all patient identities.
                 </p>
             </div>
             """,
@@ -140,54 +146,85 @@ def render_login_gate() -> dict | None:
         )
         st.write("")
         member_names = [m["name"] for m in TEAM_ROSTER]
-        selected_name = st.selectbox("Select Your Name", member_names, index=2)
+        selected_name = st.selectbox("Select Access Profile", member_names, index=2)
         member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
+        is_visitor = member_info["role"] == "Visitor_Observer"
 
         st.markdown(
             f"""
-            <div style="background-color:#F0F7F8; border:1px solid #B8D8DC; border-left:4px solid #0F5C66;
+            <div style="background-color:#F0F7F8; border:1px solid #B8D8DC; border-left:4px solid {'#D48806' if is_visitor else '#0F5C66'};
                         border-radius:6px; padding:10px 14px; margin:6px 0 12px 0; color:#142022; font-size:13.5px;">
                 <strong>Designation:</strong> {member_info['title']} &nbsp;|&nbsp;
-                <strong>Access Level:</strong> <span style="color:#0F5C66; font-weight:700;">{member_info['role']}</span>
+                <strong>Clearance:</strong> <span style="color:{'#9A6700' if is_visitor else '#0F5C66'}; font-weight:700;">{member_info['role']}</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        email_input = st.text_input("Operator Email", value=member_info["email"], disabled=True)
-        passcode = st.text_input(
-            "Lab Session Passcode",
-            type="password",
-            placeholder="Enter lab passcode",
-        )
+
+        visitor_guest_name = ""
+        if is_visitor:
+            visitor_guest_name = st.text_input("Visitor / Auditor Name & Organization", placeholder="e.g., Dr. R. Sen (Hospital Ethics Audit)")
+            passcode = st.text_input(
+                "Visitor / Guest Passcode (or Lab Passcode)",
+                type="password",
+                placeholder="Enter visitor passcode",
+            )
+        else:
+            st.text_input("Operator Email", value=member_info["email"], disabled=True)
+            passcode = st.text_input(
+                "Lab Session Passcode",
+                type="password",
+                placeholder="Enter lab passcode",
+            )
 
         if st.button("Sign In & Unlock AliquotOS", type="primary", use_container_width=True):
-            expected_code = ""
+            lab_code = ""
+            visitor_code = ""
             try:
-                expected_code = str(st.secrets.get("LAB_ACCESS_PASSCODE", "")).strip()
+                lab_code = str(st.secrets.get("LAB_ACCESS_PASSCODE", "")).strip()
+                visitor_code = str(st.secrets.get("VISITOR_ACCESS_PASSCODE", "")).strip()
             except Exception:
-                expected_code = ""
-            expected_code = expected_code or os.getenv("LAB_ACCESS_PASSCODE", "").strip()
-            if len(expected_code) < 12:
-                st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 12 characters). Contact the administrator.")
-            elif not hmac.compare_digest(passcode.strip().encode(), expected_code.encode()):
-                st.error("Invalid Lab Session Passcode.")
-            elif not email_input.strip():
-                st.error("Operator email is required.")
+                pass
+            lab_code = lab_code or os.getenv("LAB_ACCESS_PASSCODE", "").strip()
+            visitor_code = visitor_code or os.getenv("VISITOR_ACCESS_PASSCODE", "").strip()
+
+            if len(lab_code) < 12:
+                st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 12 characters).")
+            elif is_visitor:
+                valid_visitor = (
+                    (len(visitor_code) >= 8 and hmac.compare_digest(passcode.strip().encode(), visitor_code.encode()))
+                    or hmac.compare_digest(passcode.strip().encode(), lab_code.encode())
+                )
+                if not valid_visitor:
+                    st.error("Invalid Visitor Passcode.")
+                else:
+                    disp_name = f"Visitor: {visitor_guest_name.strip()}" if visitor_guest_name.strip() else "External Visitor / Observer"
+                    st.session_state["authenticated_user"] = {
+                        "name": disp_name,
+                        "title": member_info["title"],
+                        "email": member_info["email"],
+                        "role": "Visitor_Observer",
+                    }
+                    st.session_state["_visitor_privacy_shield"] = True
+                    st.session_state["show_startup_popup"] = False
+                    st.rerun()
             else:
-                user_obj = {
-                    "name": member_info["name"],
-                    "title": member_info["title"],
-                    "email": email_input.strip(),
-                    "role": member_info["role"],
-                }
-                st.session_state["authenticated_user"] = user_obj
-                st.session_state["show_startup_popup"] = True
-                st.rerun()
+                if not hmac.compare_digest(passcode.strip().encode(), lab_code.encode()):
+                    st.error("Invalid Lab Session Passcode.")
+                else:
+                    st.session_state["authenticated_user"] = {
+                        "name": member_info["name"],
+                        "title": member_info["title"],
+                        "email": member_info["email"],
+                        "role": member_info["role"],
+                    }
+                    st.session_state["_visitor_privacy_shield"] = False
+                    st.session_state["show_startup_popup"] = True
+                    st.rerun()
     return None
 
 
 def keep_session_awake():
-    """Prevents Streamlit WebSocket & browser tab idle sleep during long lab runs."""
     components.html(
         """
         <script>
