@@ -17,7 +17,7 @@ def render_eln_tab(current_user: dict):
         ))
         db.commit()
 
-    projects = db.query(ProjectWorkspace).order_by(ProjectWorkspace.project_name).all()
+    projects = [p for p in db.query(ProjectWorkspace).order_by(ProjectWorkspace.project_name).all() if not p.project_name.startswith("__")]
     col_exp, col_work = st.columns([1.1, 3.2])
 
     with col_exp:
@@ -41,3 +41,4 @@ def render_eln_tab(current_user: dict):
         active_code = render_notebook_editor(current_user, selected_project, chosen_label)
         st.divider()
         render_audit_and_share(current_user, active_code)
+
