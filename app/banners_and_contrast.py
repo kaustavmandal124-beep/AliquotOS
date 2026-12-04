@@ -16,9 +16,9 @@ def _cached_logo_b64(path: str) -> str:
 
 
 def inject_banner_and_contrast_css():
-    """Enforces strict contrast separation:
-    - White text ONLY inside dark teal/brick banners and dark teal sidebar.
-    - Dark ink text (#142022) on all light backgrounds, inputs, tabs, and stAlert boxes.
+    """Enforces strict contrast across all screens, banners, alert boxes, and modal dialogs:
+    - White text ONLY inside dark brick/teal banners and the dark teal sidebar.
+    - Crisp light background (#FFFFFF) with dark ink text (#142022) on main views, alerts, and @st.dialog modals.
     """
     st.markdown(
         """
@@ -61,6 +61,45 @@ def inject_banner_and_contrast_css():
             font-weight: 700 !important;
         }
 
+        /* Fix @st.dialog Pop-Up Modals (Force Crisp Light Surface + High-Contrast Text) */
+        [data-testid="stDialog"] > div,
+        [role="dialog"],
+        [role="dialog"] > div {
+            background-color: #FFFFFF !important;
+            color: #142022 !important;
+            border: 2px solid #0F5C66 !important;
+            border-top: 5px solid #A63A32 !important;
+            border-radius: 12px !important;
+        }
+        [role="dialog"] h1,
+        [role="dialog"] h2,
+        [role="dialog"] h3,
+        [role="dialog"] h4,
+        [role="dialog"] [data-testid="stDialogHeader"],
+        [role="dialog"] [data-testid="stDialogHeader"] * {
+            color: #0F5C66 !important;
+            background-color: transparent !important;
+        }
+        [role="dialog"] p,
+        [role="dialog"] span,
+        [role="dialog"] small,
+        [role="dialog"] label,
+        [role="dialog"] [data-testid="stCaptionContainer"],
+        [role="dialog"] [data-testid="stMarkdownContainer"] p {
+            color: #142022 !important;
+        }
+        [role="dialog"] code {
+            background-color: #EAF3F4 !important;
+            color: #0F5C66 !important;
+            padding: 2px 6px !important;
+            border-radius: 4px !important;
+        }
+        [role="dialog"] button[aria-label="Close"],
+        [role="dialog"] button[aria-label="Close"] svg {
+            color: #142022 !important;
+            fill: #142022 !important;
+        }
+
         /* Dark Banner Text Protection: Strictly White on Dark Gradient */
         .aliquot-dark-banner,
         .aliquot-dark-banner span,
@@ -81,7 +120,7 @@ def inject_banner_and_contrast_css():
         .aliquot-architect-name { color: #0F5C66 !important; }
         .aliquot-architect-sub  { color: #3A4B4E !important; }
 
-        /* Fix Streamlit Dark-Mode Alert Boxes (st.info, st.warning, st.success, st.error) */
+        /* Fix Streamlit Alert Boxes (st.info, st.warning, st.success, st.error) */
         [data-testid="stAlert"],
         [data-testid="stAlert"] > div,
         [data-baseweb="notification"] {
@@ -144,8 +183,10 @@ def inject_banner_and_contrast_css():
             color: #FFFFFF !important;
         }
 
-        /* Primary & Secondary Buttons */
-        .stButton > button[kind="primary"], button[data-testid="baseButton-primary"] {
+        /* Primary & Secondary Buttons (Both Main Page & Inside Modals) */
+        .stButton > button[kind="primary"],
+        button[data-testid="baseButton-primary"],
+        [role="dialog"] button[kind="primary"] {
             background-color: #A63A32 !important;
             color: #FFFFFF !important;
             border: 1px solid #872824 !important;
@@ -153,10 +194,12 @@ def inject_banner_and_contrast_css():
             font-weight: 600 !important;
         }
         .stButton > button[kind="primary"] p,
-        button[data-testid="baseButton-primary"] p {
+        button[data-testid="baseButton-primary"] p,
+        [role="dialog"] button[kind="primary"] p {
             color: #FFFFFF !important;
         }
-        .stButton > button[kind="secondary"], button[data-testid="baseButton-secondary"] {
+        .stButton > button[kind="secondary"],
+        button[data-testid="baseButton-secondary"] {
             background-color: #EEF6F7 !important;
             color: #0F5C66 !important;
             border: 1.5px solid #0F5C66 !important;

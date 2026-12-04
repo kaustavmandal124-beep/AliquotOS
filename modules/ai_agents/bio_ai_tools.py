@@ -1,4 +1,4 @@
-import io
+﻿import io
 import re
 import requests
 import streamlit as st
@@ -21,7 +21,7 @@ def render_bio_ai_tools():
             normalized_lines = [re.sub(r"[\t|,;]+|\s{2,}", ",", ln) for ln in lines]
             try:
                 df_parsed = pd.read_csv(io.StringIO("\n".join(normalized_lines)))
-                st.success(f"Extracted {len(df_parsed)} rows × {len(df_parsed.columns)} columns!")
+                st.success(f"Extracted {len(df_parsed)} rows  {len(df_parsed.columns)} columns!")
                 edited = st.data_editor(df_parsed, num_rows="dynamic", use_container_width=True)
                 st.download_button("Download Clean CSV", edited.to_csv(index=False).encode("utf-8"), "extracted_table.csv", "text/csv")
             except Exception as e:

@@ -1,11 +1,11 @@
-import streamlit as st
+﻿import streamlit as st
 from database.models import SessionLocal, ClinicalIntakeRecord, default_20_slot_grid
 from database.models import backup_after_commit
 from app.audit_logger import log_activity
 
 
 def render_aliquot_grid(current_user: dict):
-    st.subheader("20-Slot Sample Grid (Tissue, Buffy Coat & Plasma 1–18)")
+    st.subheader("20-Slot Sample Grid (Tissue, Buffy Coat & Plasma 118)")
     db = SessionLocal()
     records = db.query(ClinicalIntakeRecord).order_by(ClinicalIntakeRecord.patient_anon_id).all()
 

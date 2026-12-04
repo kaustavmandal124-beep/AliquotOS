@@ -1,4 +1,4 @@
-import os
+﻿import os
 from datetime import datetime
 import streamlit as st
 from database.models import SessionLocal, User, CalendarGoalEvent
@@ -57,9 +57,9 @@ def render_goals_and_escalations(current_user: dict):
 
         in_quiet = _is_within_quiet_hours(q_start, q_end)
         if in_quiet:
-            st.warning(f"Quiet Hours Active ({q_start}–{q_end}): Non-critical alerts are held until morning.")
+            st.warning(f"Quiet Hours Active ({q_start}{q_end}): Non-critical alerts are held until morning.")
         else:
-            st.info(f"Active Dispatch Window (Outside {q_start}–{q_end}).")
+            st.info(f"Active Dispatch Window (Outside {q_start}{q_end}).")
 
     # ---------------------------------------------------------
     # RIGHT: DAILY/WEEKLY GOALS & LIVE ESCALATION ENGINE
@@ -73,7 +73,7 @@ def render_goals_and_escalations(current_user: dict):
         else:
             for ev in events:
                 col_a, col_b, col_c = st.columns([2.2, 1.1, 1.1])
-                badge = "🔴" if ev.urgency == "Critical" else ("🟠" if ev.urgency == "High" else "🟢")
+                badge = "" if ev.urgency == "Critical" else ("" if ev.urgency == "High" else "")
                 col_a.markdown(f"{badge} **{ev.title}**<br><small>{ev.owner_email} | Due: {ev.end_time.strftime('%Y-%m-%d %H:%M')}</small>", unsafe_allow_html=True)
 
                 new_status = col_b.selectbox(

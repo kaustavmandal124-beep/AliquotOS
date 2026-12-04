@@ -1,4 +1,4 @@
-import streamlit as st
+﻿import streamlit as st
 from database.models import SessionLocal, ProjectWorkspace, ELNEntry
 from modules.eln.notebook_editor import render_notebook_editor
 from modules.eln.audit_share import render_audit_and_share
@@ -6,7 +6,7 @@ from modules.eln.audit_share import render_audit_and_share
 
 def render_eln_tab(current_user: dict):
     st.header("Electronic Lab Notebook (Projects, Protocols, Results & Sample History)")
-    st.caption("Routed to Account #1 (`pdtect@gmail.com` — ELN Vault)")
+    st.caption("Routed to Account #1 (`pdtect@gmail.com`  ELN Vault)")
 
     db = SessionLocal()
     if db.query(ProjectWorkspace).count() == 0:

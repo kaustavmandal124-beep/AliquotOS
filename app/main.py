@@ -28,7 +28,7 @@ from modules.ai_agents.router import render_insights_tab
 
 st.set_page_config(
     page_title="AliquotOS | PlasmaDtect LIMS, ELN & Clinical Ops",
-    page_icon="🧬",
+    page_icon="",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -64,7 +64,7 @@ if not st.session_state.get("login_logged"):
 with st.sidebar:
     if os.path.exists(COMPANY_LOGO_PATH):
         st.image(COMPANY_LOGO_PATH, use_container_width=True)
-    st.markdown("### AliquotOS — PlasmaDtect")
+    st.markdown("### AliquotOS  PlasmaDtect")
     st.caption(f"Engine: `{DB_MODE.upper()}` | Audit Sync: OPS Drive")
 
     st.subheader("Signed-In Operator")
@@ -75,7 +75,7 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-    if st.button("🔔 Open Goals & Reminders Pop-Up", use_container_width=True):
+    if st.button(" Open Goals & Reminders Pop-Up", use_container_width=True):
         show_goals_reminders_popup(current_user)
 
     if st.button("Sign Out / Switch Operator", use_container_width=True):
@@ -95,7 +95,7 @@ with st.sidebar:
     st.divider()
     st.subheader("3-Account Segregated Vaults")
     for v_name, info in _cached_vault_status().items():
-        badge = "🟢" if info["connected"] else "🟡"
+        badge = "" if info["connected"] else ""
         st.markdown(
             f"{badge} **{v_name}** (`{info['email']}`)<br><small>{info['mode']}</small>",
             unsafe_allow_html=True,
@@ -121,13 +121,13 @@ if st.session_state.pop("show_startup_popup", False):
     show_goals_reminders_popup(current_user)
 
 MODULES = [
-    "🩸 Clinical Intake & QC",
-    "🧪 Registry & Freezer Inventory",
-    "📓 Electronic Lab Notebook",
-    "🧬 Molecular Biology Suite",
-    "📅 Team Calendar & Goals",
-    "📊 Insights & AI Agents",
-    "🛡️ Operator Audit Log",
+    " Clinical Intake & QC",
+    " Registry & Freezer Inventory",
+    " Electronic Lab Notebook",
+    " Molecular Biology Suite",
+    " Team Calendar & Goals",
+    " Insights & AI Agents",
+    " Operator Audit Log",
 ]
 
 active_module = st.radio(
@@ -138,20 +138,20 @@ active_module = st.radio(
 )
 st.divider()
 
-if active_module == "🩸 Clinical Intake & QC":
+if active_module == " Clinical Intake & QC":
     render_clinical_intake_tab(current_user)
-elif active_module == "🧪 Registry & Freezer Inventory":
+elif active_module == " Registry & Freezer Inventory":
     render_registry_tab(current_user)
-elif active_module == "📓 Electronic Lab Notebook":
+elif active_module == " Electronic Lab Notebook":
     render_eln_tab(current_user)
-elif active_module == "🧬 Molecular Biology Suite":
+elif active_module == " Molecular Biology Suite":
     render_molbio_tab(current_user)
-elif active_module == "📅 Team Calendar & Goals":
+elif active_module == " Team Calendar & Goals":
     render_calendar_tab(current_user)
-elif active_module == "📊 Insights & AI Agents":
+elif active_module == " Insights & AI Agents":
     render_insights_tab(current_user)
-elif active_module == "🛡️ Operator Audit Log":
-    st.header("AliquotOS — Operator Activity & Change Audit Log")
+elif active_module == " Operator Audit Log":
+    st.header("AliquotOS  Operator Activity & Change Audit Log")
     st.caption("Automatically synced to Account #3: OPS Vault (grantsplasmadtect@gmail.com)")
     if st.session_state.get("_last_drive_sync_error"):
         st.error(f"Google Drive Sync Status: {st.session_state['_last_drive_sync_error']}")
@@ -186,5 +186,6 @@ elif active_module == "🛡️ Operator Audit Log":
         st.dataframe(pd.DataFrame(logs), use_container_width=True)
     else:
         st.info("No audit entries recorded yet.")
+
 
 

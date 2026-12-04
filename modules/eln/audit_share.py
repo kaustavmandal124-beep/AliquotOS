@@ -1,4 +1,4 @@
-import urllib.parse
+﻿import urllib.parse
 from datetime import datetime, date
 import streamlit as st
 from fpdf import FPDF
@@ -52,7 +52,7 @@ def render_audit_and_share(current_user: dict, exp_code: str):
             st.caption("Save the notebook entry first to view version history.")
         else:
             for lg in logs:
-                with st.expander(f"v{lg.version_number} — {lg.edited_by} | {lg.timestamp.strftime('%Y-%m-%d %H:%M')} — {lg.change_summary}"):
+                with st.expander(f"v{lg.version_number}  {lg.edited_by} | {lg.timestamp.strftime('%Y-%m-%d %H:%M')}  {lg.change_summary}"):
                     st.code(lg.protocol_snapshot or "", language="markdown")
 
     with t_comm:

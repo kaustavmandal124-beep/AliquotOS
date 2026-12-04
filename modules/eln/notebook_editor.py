@@ -1,4 +1,4 @@
-import os
+﻿import os
 import string
 from datetime import datetime
 import streamlit as st
@@ -100,7 +100,7 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
             st.session_state[plate_open_key] = bool(existing_obj and existing_obj.well_plate_json and existing_obj.well_plate_json.get("grid"))
 
         if b1.button("+ Insert Day Header"):
-            st.session_state[buf_key] += f"\n\n### 📅 {datetime.now().strftime('%A, %d %B %Y (%H:%M)')}\n- **Objective:** \n- **Observations:** \n"
+            st.session_state[buf_key] += f"\n\n###  {datetime.now().strftime('%A, %d %B %Y (%H:%M)')}\n- **Objective:** \n- **Observations:** \n"
         if b2.button("+ Insert QC Checkpoint"):
             st.session_state[buf_key] += "\n\n> **QC Checkpoint:** Qubit Conc = ___ ng/uL | Fragment Peak = ___ bp\n"
         if b3.button("+ Insert Well Plate"):
@@ -166,7 +166,7 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
             ["Keep Current", "QIAamp Circulating Nucleic Acid Extraction", "EZ DNA Methylation-Gold Bisulfite Conversion", "ddPCR Methylation Assay Setup"]
         )
         default_proto = existing_obj.protocol_text if (existing_obj and existing_obj.protocol_text) else (
-            "1. Thaw plasma aliquots on ice.\n2. Lyse with Proteinase K at 60°C for 30 min.\n3. Elute cfDNA in 35 uL AVE buffer."
+            "1. Thaw plasma aliquots on ice.\n2. Lyse with Proteinase K at 60C for 30 min.\n3. Elute cfDNA in 35 uL AVE buffer."
         )
         if tpl != "Keep Current" and not (existing_obj and existing_obj.protocol_text):
             default_proto = f"### SOP: {tpl}\n1. Prepare fresh reagents.\n2. Include 100% Methylated, 0% Unmethylated, and NTC controls.\n3. Log lot numbers."
@@ -180,7 +180,7 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
     # TAB 3: FORMULA RESULTS / MASTER-MIX TABLE
     # ---------------------------------------------------------
     with t_results:
-        st.caption("Edit `1x_uL` and `Reactions` — `Total_MasterMix_uL` calculates automatically.")
+        st.caption("Edit `1x_uL` and `Reactions`  `Total_MasterMix_uL` calculates automatically.")
         default_rows = existing_obj.results_table_json if (existing_obj and existing_obj.results_table_json) else [
             {"Reagent": "2X ddPCR Supermix (No dUTP)", "1x_uL": 10.0, "Reactions": 10, "Notes": "Bio-Rad"},
             {"Reagent": "Forward + Reverse Primer Mix", "1x_uL": 1.8, "Reactions": 10, "Notes": "900 nM"},
@@ -209,7 +209,7 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_ent
                 if keep not in saved_attach:
                     saved_attach.append(keep)
         for ap in saved_attach:
-            st.caption(f"📎 `{os.path.basename(ap)}`")
+            st.caption(f" `{os.path.basename(ap)}`")
             if ap.lower().endswith((".png", ".jpg", ".jpeg")) and os.path.exists(ap):
                 st.image(ap, width=260)
 

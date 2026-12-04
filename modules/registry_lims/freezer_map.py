@@ -1,4 +1,4 @@
-import streamlit as st
+﻿import streamlit as st
 from database.models import SessionLocal, BioEntity, StorageSlot
 from database.models import backup_after_commit
 from app.audit_logger import log_activity
@@ -18,16 +18,16 @@ def render_freezer_map(current_user: dict):
     slots = db.query(StorageSlot).filter_by(freezer_name=freezer_name, rack_box_name=box_name).all()
     slot_lookup = {s.well_coordinate: s for s in slots}
 
-    st.markdown(f"**Container Map: `{freezer_name} -> {box_name}`** (`🟢 Occupied` | `⬜ Empty`)")
+    st.markdown(f"**Container Map: `{freezer_name} -> {box_name}`** (` Occupied` | ` Empty`)")
     for r_char in rows_list:
         row_cols = st.columns(len(cols_list))
         for idx, c_num in enumerate(cols_list):
             coord = f"{r_char}{c_num}"
             s_obj = slot_lookup.get(coord)
             if s_obj and s_obj.entity_registry_id:
-                row_cols[idx].markdown(f"🟢 **{coord}**<br><small>{s_obj.entity_registry_id}</small>", unsafe_allow_html=True)
+                row_cols[idx].markdown(f" **{coord}**<br><small>{s_obj.entity_registry_id}</small>", unsafe_allow_html=True)
             else:
-                row_cols[idx].markdown(f"⬜ {coord}", unsafe_allow_html=True)
+                row_cols[idx].markdown(f" {coord}", unsafe_allow_html=True)
 
     st.divider()
     st.subheader("Assign / Update Well Position")

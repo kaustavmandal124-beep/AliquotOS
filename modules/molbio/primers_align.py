@@ -1,4 +1,4 @@
-import re
+﻿import re
 import streamlit as st
 from Bio.Seq import Seq
 from Bio.SeqUtils import gc_fraction, MeltingTemp as mt
@@ -12,7 +12,7 @@ def render_primers_and_assembly():
         o1, o2, o3, o4 = st.columns(4)
         o1.metric("Length", f"{len(oligo)} nt")
         o2.metric("GC %", f"{gc_fraction(oligo)*100:.1f}%")
-        o3.metric("Tm (NN)", f"{mt.Tm_NN(Seq(oligo)):.1f} °C")
+        o3.metric("Tm (NN)", f"{mt.Tm_NN(Seq(oligo)):.1f} C")
         o4.metric("3' GC Clamp", "Yes" if oligo[-1] in "GC" else "No")
         st.code(f"Reverse Complement: {Seq(oligo).reverse_complement()}", language="text")
 

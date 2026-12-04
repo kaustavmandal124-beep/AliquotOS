@@ -54,15 +54,15 @@ def render_internal_roster_and_lineage(current_user: dict):
     st.dataframe(pd.DataFrame(roster_rows), use_container_width=True, hide_index=True)
 
     st.divider()
-    st.markdown("### Patient Sample Ancestry: Parent Sample → Child Derivatives & Reminders")
+    st.markdown("### Patient Sample Ancestry: Parent Sample  Child Derivatives & Reminders")
 
-    id_options = [f"{r.patient_anon_id} — {r.patient_name} ({r.cohort})" for r in filtered]
+    id_options = [f"{r.patient_anon_id}  {r.patient_name} ({r.cohort})" for r in filtered]
     if not id_options:
         db.close()
         return
 
     chosen_label = st.selectbox("Select Patient to Inspect Tree & Add Derivatives", id_options)
-    chosen_anon_id = chosen_label.split(" — ")[0].strip()
+    chosen_anon_id = chosen_label.split("  ")[0].strip()
     rec = db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=chosen_anon_id).first()
 
     # Ensure root BioEntity exists even for records logged prior to this update
@@ -213,7 +213,7 @@ def render_internal_roster_and_lineage(current_user: dict):
     else:
         for rm in rems:
             r1, r2 = st.columns([4, 1])
-            r1.markdown(f"**[{rm.status}]** {rm.title} — Due `{rm.start_time.strftime('%d %b %Y %H:%M')}`")
+            r1.markdown(f"**[{rm.status}]** {rm.title}  Due `{rm.start_time.strftime('%d %b %Y %H:%M')}`")
             if rm.status != "Completed":
                 if r2.button("Mark Done", key=f"pat_rem_done_{rm.id}"):
                     rm.status = "Completed"
@@ -271,3 +271,4 @@ def render_anonymised_cohort_tab(current_user: dict):
         mime="text/csv",
         type="primary",
     )
+
