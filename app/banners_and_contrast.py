@@ -16,9 +16,9 @@ def _cached_logo_b64(path: str) -> str:
 
 
 def inject_banner_and_contrast_css():
-    """Enforces strict contrast across all screens, banners, alert boxes, and modal dialogs:
+    """Enforces strict contrast across all screens, banners, metric pills, alert boxes, and modal dialogs:
     - White text ONLY inside dark brick/teal banners and the dark teal sidebar.
-    - Crisp light background (#FFFFFF) with dark ink text (#142022) on main views, alerts, and @st.dialog modals.
+    - Crisp light background (#FFFFFF / #F4F9FA) with dark ink text (#142022) on main views, metrics, alerts, and @st.dialog modals.
     """
     st.markdown(
         """
@@ -59,6 +59,51 @@ def inject_banner_and_contrast_css():
         [data-testid="stAppViewContainer"] h4 {
             color: #0F5C66 !important;
             font-weight: 700 !important;
+        }
+
+        /* Fix st.metric Cards, Truncation & Dark-Green Delta Pills */
+        [data-testid="stMetric"] {
+            background-color: #F4F9FA !important;
+            border: 1px solid #C5DCE0 !important;
+            border-left: 4px solid #0F5C66 !important;
+            border-radius: 8px !important;
+            padding: 10px 12px !important;
+        }
+        [data-testid="stMetricLabel"],
+        [data-testid="stMetricLabel"] * {
+            color: #3A4B4E !important;
+            font-size: 12.5px !important;
+            font-weight: 700 !important;
+            white-space: normal !important;
+            overflow: visible !important;
+        }
+        [data-testid="stMetricValue"],
+        [data-testid="stMetricValue"] * {
+            color: #0F292E !important;
+            font-size: 1.35rem !important;
+            font-weight: 800 !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: unset !important;
+            line-height: 1.25 !important;
+        }
+        [data-testid="stMetricDelta"],
+        [data-testid="stMetricDelta"] > div {
+            background-color: #E0F2F1 !important;
+            color: #0F5C66 !important;
+            border: 1px solid #9CC6CC !important;
+            border-radius: 12px !important;
+            padding: 2px 8px !important;
+            font-size: 11.5px !important;
+            font-weight: 700 !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            width: fit-content !important;
+        }
+        [data-testid="stMetricDelta"] *,
+        [data-testid="stMetricDelta"] svg {
+            color: #0F5C66 !important;
+            fill: #0F5C66 !important;
         }
 
         /* Fix @st.dialog Pop-Up Modals (Force Crisp Light Surface + High-Contrast Text) */
