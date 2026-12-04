@@ -91,7 +91,7 @@ def render_patient_excel_and_drawer(current_user: dict):
     # -----------------------------------------------------------------
     # 1. BULK PROJECT / STAGE CLUBBING & COLOR-CODING BAR
     # -----------------------------------------------------------------
-    with st.expander("Club & Color-Code Samples into a Project / Stage (e.g., Screening)", expanded=False):
+    if not is_visitor_session(current_user):
         b1, b2, b3 = st.columns([1.4, 1.4, 1.2])
         preset_proj = b1.selectbox("Choose Existing Project / Stage", ["+ Create New Project Name..."] + sorted_projects, key="bulk_proj_preset")
         custom_proj = b2.text_input(
@@ -242,6 +242,11 @@ def render_patient_excel_and_drawer(current_user: dict):
 
     selected_rows = sel_event.selection.rows if (sel_event and hasattr(sel_event, "selection")) else []
     default_idx = selected_rows[0] if selected_rows else 0
+
+    if is_visitor_session(current_user):
+        st.caption("Visitor / Observer Mode: Patient names are replaced with in-house sample codes. Slide-out clinical editor and supporting evidence photos are restricted.")
+        db.close()
+        return
 
     id_list = [r.patient_anon_id for r in filtered_records]
     c_pick, c_toggle = st.columns([2.5, 1])
@@ -472,3 +477,5 @@ def render_patient_excel_and_drawer(current_user: dict):
             _render_evidence_gallery(labs)
 
     db.close()
+
+
