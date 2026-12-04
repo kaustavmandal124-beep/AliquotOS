@@ -50,12 +50,6 @@ TEAM_ROSTER = [
         "role": "Associate",
         "email": "grantsplasmadtect@gmail.com",
     },
-    {
-        "name": "External Visitor / Observer (Anonymized Mode)",
-        "title": "Read-Only De-Identified View (Zero Patient PII)",
-        "role": "Visitor_Observer",
-        "email": "visitor.observer@plasmadtect.local",
-    },
 ]
 
 
@@ -75,7 +69,7 @@ def render_opening_banner():
     render_clean_top_banner()
     if st.session_state.get("authenticated_user", {}).get("role") == "Visitor_Observer":
         st.warning(
-            "VISITOR / OBSERVER PRIVACY MODE ACTIVE: All patient names, clinical consent scans, and personal identifiers are encrypted and hidden."
+            "VISITOR / OBSERVER MODE ACTIVE: Real patient names are encrypted and replaced with in-house sample codes (e.g., F001)."
         )
 
 
@@ -136,45 +130,66 @@ def render_login_gate() -> dict | None:
         st.markdown(
             """
             <div style="background:#F4F9FA; padding:18px; border-radius:10px; border-top:4px solid #A63A32; border:1px solid #C5DCE0;">
-                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS - Authorized Operator &amp; Visitor Sign-In</h3>
+                <h3 style="margin-top:0; color:#0F5C66;">AliquotOS - Sign In</h3>
                 <p style="font-size:13px; color:#142022; margin-bottom:0;">
-                    Select your operator profile for full encrypted-key access, or choose <b>External Visitor / Observer</b> when guests are present to mask all patient identities.
+                    Choose <b>Authorized Lab Staff</b> for full decrypted clinical access, or <b>Visitor / Observer Mode</b> when guests are present (patient names are replaced with in-house codes like F001).
                 </p>
             </div>
             """,
             unsafe_allow_html=True,
         )
         st.write("")
-        member_names = [m["name"] for m in TEAM_ROSTER]
-        selected_name = st.selectbox("Select Access Profile", member_names, index=2)
-        member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
-        is_visitor = member_info["role"] == "Visitor_Observer"
 
-        st.markdown(
-            f"""
-            <div style="background-color:#F0F7F8; border:1px solid #B8D8DC; border-left:4px solid {'#D48806' if is_visitor else '#0F5C66'};
-                        border-radius:6px; padding:10px 14px; margin:6px 0 12px 0; color:#142022; font-size:13.5px;">
-                <strong>Designation:</strong> {member_info['title']} &nbsp;|&nbsp;
-                <strong>Clearance:</strong> <span style="color:{'#9A6700' if is_visitor else '#0F5C66'}; font-weight:700;">{member_info['role']}</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
+        login_mode = st.radio(
+            "Sign-In Mode",
+            ["Authorized Lab Staff (Full Access)", "Visitor / Observer (In-House Code Only)"],
+            horizontal=True,
+            key="login_mode_selector",
         )
+        is_visitor = login_mode.startswith("Visitor")
 
-        visitor_guest_name = ""
         if is_visitor:
-            visitor_guest_name = st.text_input("Visitor / Auditor Name & Organization", placeholder="e.g., Dr. R. Sen (Hospital Ethics Audit)")
+            visitor_name = st.text_input(
+                "Visitor / Guest Name",
+                placeholder="Enter visitor or observer name",
+                key="visitor_name_input",
+            )
+            st.markdown(
+                """
+                <div style="background-color:#FEF5E7; border:1px solid #D48806; border-left:4px solid #D48806;
+                            border-radius:6px; padding:10px 14px; margin:6px 0 12px 0; color:#142022; font-size:13px;">
+                    <strong>Privacy Protection Active:</strong> Patient names stay encrypted and are replaced with your in-house sample codes (e.g., F001). Read-only access.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
             passcode = st.text_input(
-                "Visitor / Guest Passcode (or Lab Passcode)",
+                "Visitor Passcode (or Lab Passcode)",
                 type="password",
                 placeholder="Enter visitor passcode",
+                key="visitor_passcode_input",
             )
         else:
-            st.text_input("Operator Email", value=member_info["email"], disabled=True)
+            member_names = [m["name"] for m in TEAM_ROSTER]
+            selected_name = st.selectbox("Select Lab Member", member_names, index=2, key="staff_name_select")
+            member_info = next(m for m in TEAM_ROSTER if m["name"] == selected_name)
+
+            st.markdown(
+                f"""
+                <div style="background-color:#F0F7F8; border:1px solid #B8D8DC; border-left:4px solid #0F5C66;
+                            border-radius:6px; padding:10px 14px; margin:6px 0 12px 0; color:#142022; font-size:13.5px;">
+                    <strong>Designation:</strong> {member_info['title']} &nbsp;|&nbsp;
+                    <strong>Access Level:</strong> <span style="color:#0F5C66; font-weight:700;">{member_info['role']}</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.text_input("Operator Email", value=member_info["email"], disabled=True, key="staff_email_disp")
             passcode = st.text_input(
                 "Lab Session Passcode",
                 type="password",
                 placeholder="Enter lab passcode",
+                key="staff_passcode_input",
             )
 
         if st.button("Sign In & Unlock AliquotOS", type="primary", use_container_width=True):
@@ -192,17 +207,17 @@ def render_login_gate() -> dict | None:
                 st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 12 characters).")
             elif is_visitor:
                 valid_visitor = (
-                    (len(visitor_code) >= 8 and hmac.compare_digest(passcode.strip().encode(), visitor_code.encode()))
+                    (len(visitor_code) >= 6 and hmac.compare_digest(passcode.strip().encode(), visitor_code.encode()))
                     or hmac.compare_digest(passcode.strip().encode(), lab_code.encode())
                 )
                 if not valid_visitor:
                     st.error("Invalid Visitor Passcode.")
                 else:
-                    disp_name = f"Visitor: {visitor_guest_name.strip()}" if visitor_guest_name.strip() else "External Visitor / Observer"
+                    clean_vname = visitor_name.strip() or "Guest Observer"
                     st.session_state["authenticated_user"] = {
-                        "name": disp_name,
-                        "title": member_info["title"],
-                        "email": member_info["email"],
+                        "name": f"Visitor: {clean_vname}",
+                        "title": "External Visitor / Observer (Coded View)",
+                        "email": "visitor@plasmadtect.local",
                         "role": "Visitor_Observer",
                     }
                     st.session_state["_visitor_privacy_shield"] = True

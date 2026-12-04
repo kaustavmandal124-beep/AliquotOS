@@ -8,8 +8,8 @@ ENC_PREFIX = "enc::"
 
 
 def _get_fernet() -> Fernet:
-    """Derives a valid 32-byte URL-safe Fernet key from PATIENT_PII_ENCRYPTION_KEY
-    (or falls back deterministically to LAB_ACCESS_PASSCODE so encryption works immediately).
+    """Derives a 32-byte Fernet encryption key from PATIENT_PII_ENCRYPTION_KEY
+    or automatically from LAB_ACCESS_PASSCODE so zero extra configuration is required.
     """
     raw_key = ""
     try:
@@ -25,9 +25,8 @@ def _get_fernet() -> Fernet:
         except Exception:
             pass
     if not raw_key:
-        raw_key = os.getenv("LAB_ACCESS_PASSCODE", "AliquotOS_Default_Fallback_Key_2026").strip()
+        raw_key = os.getenv("LAB_ACCESS_PASSCODE", "AliquotOS_InHouse_Key_2026").strip()
 
-    # If user supplied a raw 44-char Fernet key directly, use it; otherwise derive via SHA-256
     try:
         if len(raw_key) == 44 and raw_key.endswith("="):
             return Fernet(raw_key.encode("utf-8"))
@@ -39,7 +38,7 @@ def _get_fernet() -> Fernet:
 
 
 def encrypt_pii(plaintext: str) -> str:
-    """Encrypts sensitive patient PII into 'enc::<ciphertext>' before SQLite/Drive storage."""
+    """Encrypts real patient name into 'enc::<ciphertext>' before SQLite/Drive storage."""
     if not plaintext:
         return ""
     val = str(plaintext).strip()
@@ -50,7 +49,7 @@ def encrypt_pii(plaintext: str) -> str:
 
 
 def is_visitor_session(user: dict | None = None) -> bool:
-    """Returns True if the active session is in Visitor / External Observer mode."""
+    """Returns True when Visitor / External Observer mode is active."""
     active = user or st.session_state.get("authenticated_user") or {}
     return active.get("role") in ("Visitor_Observer", "Viewer") or bool(
         st.session_state.get("_visitor_privacy_shield", False)
@@ -58,12 +57,15 @@ def is_visitor_session(user: dict | None = None) -> bool:
 
 
 def render_pii(stored_value: str, sample_code: str = "", user: dict | None = None) -> str:
-    """Returns redacted code in Visitor Mode; decrypts 'enc::...' only for authorized Lab Staff."""
+    """In Visitor Mode, replaces patient name purely with the in-house sample code (e.g., F001).
+    In Authorized Lab Staff Mode, decrypts 'enc::...' back to the real patient name.
+    """
+    clean_code = str(sample_code or "").strip()
     if is_visitor_session(user):
-        return f"[ANONYMIZED: {sample_code}]" if sample_code else "[ANONYMIZED]"
+        return clean_code if clean_code else "CODED-SAMPLE"
 
     if not stored_value:
-        return ""
+        return clean_code
     val = str(stored_value).strip()
     if not val.startswith(ENC_PREFIX):
         return val
@@ -72,4 +74,4 @@ def render_pii(stored_value: str, sample_code: str = "", user: dict | None = Non
         raw_token = val[len(ENC_PREFIX):].encode("utf-8")
         return _get_fernet().decrypt(raw_token).decode("utf-8")
     except (InvalidToken, Exception):
-        return "[ENCRYPTED_KEY_MISMATCH]"
+        return clean_code or "[ENCRYPTED]"
