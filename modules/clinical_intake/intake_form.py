@@ -6,61 +6,64 @@ from database.models import (
     default_20_slot_grid, backup_after_commit
 )
 from storage_router.vault_router import MultiAccountVaultRouter
+from storage_router.local_vault_engine import get_attachment_dir
 from app.audit_logger import log_activity
-from app.pii_crypto import encrypt_pii, is_visitor_session
-
-EVIDENCE_DIR = os.path.join(".temp", "clinical_evidence")
-os.makedirs(EVIDENCE_DIR, exist_ok=True)
+from app.pii_crypto import encrypt_pii
 
 STRECK_STABILITY_DAYS = 7
 STRECK_STABILITY_MINS = STRECK_STABILITY_DAYS * 24 * 60
 
 
 def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str, list[str]]:
-    """Checks every clinical, 2-timeline stability/cold-chain, freezer, and baseline lab field."""
+    """Checks clinical, 2-timeline stability/cold-chain, freezer, and baseline lab fields,
+    cleanly flagging any parameter marked Undocumented at Intake so it can be updated later.
+    """
     missing = []
     if not record_data["patient_anon_id"].strip():
         missing.append("Missing Patient Sample ID")
     if not record_data["patient_name"].strip():
         missing.append("Missing Patient Full Name")
+    if record_data.get("cohort") == "Pending / Undocumented Classification":
+        missing.append("Cohort Classification Pending / Undocumented at Intake")
     if not record_data.get("age"):
         missing.append("Missing Patient Age")
-    if not record_data.get("sex"):
+    if not record_data.get("sex") or record_data.get("sex") == "Undocumented":
         missing.append("Missing Patient Sex")
-    if record_data["blood_volume_ml"] <= 0:
-        missing.append("Blood Volume must be > 0 mL")
+    if (record_data.get("blood_volume_ml") or 0) <= 0:
+        missing.append("Blood Volume Undocumented or 0 mL")
     elif record_data["blood_volume_ml"] < 6.0:
         missing.append(f"Low Blood Volume ({record_data['blood_volume_ml']} mL < 6 mL minimum)")
-    if not record_data["collected_by"].strip():
+    if not (record_data.get("collected_by") or "").strip():
         missing.append("Missing Phlebotomist / Collector Name")
-    if not record_data["protocol_used"].strip():
+    if not (record_data.get("protocol_used") or "").strip():
         missing.append("Missing Processing Protocol")
     if not record_data.get("freezer_location", "").strip():
         missing.append("Missing Freezer Unit / Rack / Box Location")
     if not extra_checks.get("storage_duration_days") or extra_checks.get("storage_duration_days", 0) <= 0:
         missing.append("Missing Planned Freezer Storage Duration")
 
-    # Timeline 1: Whole-Blood Pre-Isolation Stability Window (Collection -> 1st Spin)
-    pre_spin_mins = extra_checks.get("pre_spin_mins")
-    if pre_spin_mins is None or pre_spin_mins < 0:
-        missing.append("Invalid Timeline 1 Timestamps (1st Spin before Collection)")
-    elif record_data["tube_type"] == "Streck cfDNA BCT":
-        if pre_spin_mins > STRECK_STABILITY_MINS:
-            days_elapsed = round(pre_spin_mins / 1440.0, 2)
-            missing.append(f"Streck BCT 7-Day Window Exceeded ({days_elapsed} days > 7 days)")
+    if extra_checks.get("timestamps_undocumented"):
+        missing.append("Collection & Spin Timestamps Undocumented at Intake (Update Later)")
     else:
-        if pre_spin_mins > 120:
-            missing.append(f"{record_data['tube_type']} Pre-Spin Window Exceeded ({pre_spin_mins} mins > 120 mins)")
+        pre_spin_mins = extra_checks.get("pre_spin_mins")
+        if pre_spin_mins is None or pre_spin_mins < 0:
+            missing.append("Invalid Timeline 1 Timestamps (1st Spin before Collection)")
+        elif record_data["tube_type"] == "Streck cfDNA BCT":
+            if pre_spin_mins > STRECK_STABILITY_MINS:
+                days_elapsed = round(pre_spin_mins / 1440.0, 2)
+                missing.append(f"Streck BCT 7-Day Window Exceeded ({days_elapsed} days > 7 days)")
+        else:
+            if pre_spin_mins > 120:
+                missing.append(f"{record_data['tube_type']} Pre-Spin Window Exceeded ({pre_spin_mins} mins > 120 mins)")
 
-    # Timeline 2: Spin-to-Freezer Cold-Chain Window (1st Spin -> 2nd Spin -> -20/-80 Freezer)
-    if extra_checks.get("spin1_to_spin2_mins", 0) < 0:
-        missing.append("2nd Spin Time cannot be earlier than 1st Spin Time")
+        if extra_checks.get("spin1_to_spin2_mins", 0) < 0:
+            missing.append("2nd Spin Time cannot be earlier than 1st Spin Time")
 
-    post_spin2_to_freezer = record_data.get("cold_chain_transit_mins")
-    if post_spin2_to_freezer is None or post_spin2_to_freezer < 0:
-        missing.append("Invalid Timeline 2 Timestamps (Freezer Storage before 2nd Spin)")
-    elif post_spin2_to_freezer > 30:
-        missing.append(f"Post-2nd-Spin Plasma Cold-Chain Delay ({post_spin2_to_freezer} mins > 30 mins before freezing)")
+        post_spin2_to_freezer = record_data.get("cold_chain_transit_mins")
+        if post_spin2_to_freezer is None or post_spin2_to_freezer < 0:
+            missing.append("Invalid Timeline 2 Timestamps (Freezer Storage before 2nd Spin)")
+        elif post_spin2_to_freezer > 30:
+            missing.append(f"Post-2nd-Spin Plasma Cold-Chain Delay ({post_spin2_to_freezer} mins > 30 mins before freezing)")
 
     if not extra_checks.get("chk_consent"):
         missing.append("Missing Signed Informed Consent Upload")
@@ -97,14 +100,15 @@ def _save_files(files_list, prefix: str) -> list[str]:
         return saved
     if not isinstance(files_list, list):
         files_list = [files_list]
+    dest_dir = get_attachment_dir("clinical")
     for idx, f_obj in enumerate(files_list, start=1):
         if f_obj is not None:
             fname = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{idx}_{f_obj.name}"
-            path = os.path.join(EVIDENCE_DIR, fname)
+            path = os.path.join(dest_dir, fname)
             with open(path, "wb") as f:
                 f.write(f_obj.getbuffer())
-            ref = MultiAccountVaultRouter.upload_file("CLINICAL", path)
-            saved.append(ref if ref.startswith("gdrive://") else path)
+            MultiAccountVaultRouter.upload_file("CLINICAL", path)
+            saved.append(path)
     return saved
 
 
@@ -141,12 +145,11 @@ def _criterion_widget(label: str, key_prefix: str, needs_value: bool = True, pla
             )
             files = _save_files(photo, key_prefix)
         if files:
-            st.caption(f"Saved {len(files)} file(s)")
+            st.caption(f"Saved {len(files)} file(s) to F:\\AliquotOS_Vault")
     return checked, val, files
 
 
 def _reset_intake_form_state():
-    """Clears all intake widgets so the operator can start the second/next patient entry immediately."""
     prefixes = (
         "intake_", "cbc_", "lft_", "hiv_", "hcv_", "hbv_", "cea_", "ca199_",
         "biopsy_", "consent_", "imaging_", "endoscopy_", "therapy_neg_chk", "excl_"
@@ -160,7 +163,7 @@ def _reset_intake_form_state():
 def render_intake_form(current_user: dict):
     top_l, top_r = st.columns([3, 1.2])
     with top_l:
-        st.caption("Timeline 1 tracks whole-blood stability (7 days for Streck BCT; 120 mins for EDTA). Timeline 2 starts post-2nd-spin cold-chain into -20/-80 degC.")
+        st.caption("Timeline 1 tracks whole-blood stability (7 days for Streck BCT; 120 mins for EDTA). If any time or clinical parameter was not documented at arrival, tick the Undocumented option below—you can update it anytime later from the Patient Master Sheet.")
     with top_r:
         if st.button("Start Second / Next Patient Entry", type="secondary", use_container_width=True, key="btn_start_next_entry"):
             _reset_intake_form_state()
@@ -173,67 +176,87 @@ def render_intake_form(current_user: dict):
     c1, c2, c3, c4 = st.columns(4)
     anon_id = c1.text_input("Patient Sample ID", placeholder="e.g., PD-CRC-001", key="intake_anon_id")
     patient_name = c2.text_input("Patient Full Name", key="intake_patient_name")
-    cohort = c3.selectbox("Patient Cohort", ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control"], key="intake_cohort")
-    age = c4.number_input("Age (Years)", min_value=1, max_value=120, value=50, key="intake_age")
+    cohort = c3.selectbox(
+        "Patient Cohort",
+        ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control", "Pending / Undocumented Classification"],
+        key="intake_cohort",
+    )
+    age = c4.number_input("Age (Years, 0 = Undocumented)", min_value=0, max_value=120, value=50, key="intake_age")
 
     c5, c6, c7, c8 = st.columns(4)
-    sex = c5.selectbox("Sex", ["Male", "Female", "Other"], key="intake_sex")
-    col_date = c6.date_input("Collection Date", value=date.today(), key="intake_col_date")
-    col_time = c7.time_input("Collection Time", value=time(9, 0), key="intake_col_time")
-    tube_type = c8.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST"], key="intake_tube_type")
+    sex = c5.selectbox("Sex", ["Male", "Female", "Other", "Undocumented"], key="intake_sex")
+    timestamps_undocumented = c6.checkbox(
+        "Collection / Spin Times Undocumented at Intake",
+        value=False,
+        key="intake_ts_undoc",
+        help="Check this if exact blood draw or spin timestamps were not documented on arrival. Sample saves cleanly as Incomplete_Flagged and can be updated anytime later.",
+    )
+    col_date = c7.date_input("Collection Date", value=date.today(), disabled=timestamps_undocumented, key="intake_col_date")
+    col_time = c8.time_input("Collection Time", value=time(9, 0), disabled=timestamps_undocumented, key="intake_col_time")
 
     st.subheader("B. 2-Timeline Processing: Whole-Blood Window & Post-2nd-Spin Freezer Cold-Chain")
-    p1, p2, p3 = st.columns(3)
-    blood_vol = p1.number_input("Blood Volume Drawn (mL)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
-    collected_by = p2.text_input("Blood Taken By (Name)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
+    p0, p1, p2, p3 = st.columns(4)
+    tube_type = p0.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST", "Undocumented"], key="intake_tube_type")
+    blood_vol = p1.number_input("Blood Volume (mL, 0 = Undocumented)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
+    collected_by = p2.text_input("Blood Taken By (Leave blank if undocumented)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
     protocol_used = p3.text_input("Processing Protocol", value="SOP-PLASMA-2SPIN-v1", key="intake_protocol")
 
     s1, s2, s3, s4 = st.columns(4)
-    isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key="intake_iso_date")
-    spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key="intake_spin1_time")
-    spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key="intake_spin2_time")
-    storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), key="intake_storage_time")
+    isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, disabled=timestamps_undocumented, key="intake_iso_date")
+    spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), disabled=timestamps_undocumented, key="intake_spin1_time")
+    spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), disabled=timestamps_undocumented, key="intake_spin2_time")
+    storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), disabled=timestamps_undocumented, key="intake_storage_time")
 
-    dt_collection = datetime.combine(col_date, col_time)
-    dt_spin1 = datetime.combine(isolation_date, spin1_time)
-    dt_spin2 = datetime.combine(isolation_date, spin2_time)
-    dt_storage = datetime.combine(isolation_date, storage_time)
-
-    # Timeline 1: Whole-Blood Pre-Isolation Stability (Collection -> 1st Spin)
-    pre_spin_mins = int(round((dt_spin1 - dt_collection).total_seconds() / 60.0))
-    pre_spin_hours = round(pre_spin_mins / 60.0, 1)
-    pre_spin_days = round(pre_spin_mins / 1440.0, 2)
-
-    # Timeline 2: Dual-Spin & Post-2nd-Spin Cold-Chain into Freezer
-    spin1_to_spin2_mins = int(round((dt_spin2 - dt_spin1).total_seconds() / 60.0))
-    post_spin2_cold_chain_mins = int(round((dt_storage - dt_spin2).total_seconds() / 60.0))
-
-    if tube_type == "Streck cfDNA BCT":
-        remaining_days = round(STRECK_STABILITY_DAYS - pre_spin_days, 2)
-        t1_label = "Timeline 1: Streck BCT Blood Hold"
-        t1_val = f"{pre_spin_days}d / 7.0d ({pre_spin_hours}h)"
-        t1_note = f"{max(remaining_days, 0)}d stability buffer left" if pre_spin_mins <= STRECK_STABILITY_MINS else "EXCEEDED 7-DAY LIMIT"
+    if timestamps_undocumented:
+        dt_collection = None
+        dt_spin1 = None
+        dt_spin2 = None
+        dt_storage = None
+        pre_spin_mins = None
+        pre_spin_days = 0.0
+        spin1_to_spin2_mins = 0
+        post_spin2_cold_chain_mins = None
+        st.info("Timestamps marked **Undocumented at Intake** — this sample will save cleanly and appear in **Missing Criteria & Reminders** until updated.")
     else:
-        t1_label = f"Timeline 1: {tube_type} Pre-Spin"
-        t1_val = f"{pre_spin_mins} / 120 mins"
-        t1_note = "Within 2h EDTA window" if pre_spin_mins <= 120 else "EXCEEDED 120m LIMIT"
+        dt_collection = datetime.combine(col_date, col_time)
+        dt_spin1 = datetime.combine(isolation_date, spin1_time)
+        dt_spin2 = datetime.combine(isolation_date, spin2_time)
+        dt_storage = datetime.combine(isolation_date, storage_time)
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric(t1_label, t1_val, delta=t1_note, delta_color="normal" if "EXCEEDED" not in t1_note else "inverse")
-    m2.metric("1st Spin -> 2nd Spin", f"{spin1_to_spin2_mins} mins")
-    m3.metric("Timeline 2: 2nd Spin -> Freezer", f"{post_spin2_cold_chain_mins} mins", delta="Cold-chain starts after 2nd spin")
-    m4.metric("Freezer Cold-Chain Start", dt_storage.strftime("%d-%b %H:%M"))
+        pre_spin_mins = int(round((dt_spin1 - dt_collection).total_seconds() / 60.0))
+        pre_spin_hours = round(pre_spin_mins / 60.0, 1)
+        pre_spin_days = round(pre_spin_mins / 1440.0, 2)
+
+        spin1_to_spin2_mins = int(round((dt_spin2 - dt_spin1).total_seconds() / 60.0))
+        post_spin2_cold_chain_mins = int(round((dt_storage - dt_spin2).total_seconds() / 60.0))
+
+        if tube_type == "Streck cfDNA BCT":
+            remaining_days = round(STRECK_STABILITY_DAYS - pre_spin_days, 2)
+            t1_label = "Timeline 1: Streck BCT Blood Hold"
+            t1_val = f"{pre_spin_days}d / 7.0d ({pre_spin_hours}h)"
+            t1_note = f"{max(remaining_days, 0)}d stability buffer left" if pre_spin_mins <= STRECK_STABILITY_MINS else "EXCEEDED 7-DAY LIMIT"
+        else:
+            t1_label = f"Timeline 1: {tube_type} Pre-Spin"
+            t1_val = f"{pre_spin_mins} / 120 mins"
+            t1_note = "Within 2h EDTA window" if pre_spin_mins <= 120 else "EXCEEDED 120m LIMIT"
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(t1_label, t1_val, delta=t1_note, delta_color="normal" if "EXCEEDED" not in t1_note else "inverse")
+        m2.metric("1st Spin -> 2nd Spin", f"{spin1_to_spin2_mins} mins")
+        m3.metric("Timeline 2: 2nd Spin -> Freezer", f"{post_spin2_cold_chain_mins} mins", delta="Cold-chain starts after 2nd spin")
+        m4.metric("Freezer Cold-Chain Start", dt_storage.strftime("%d-%b %H:%M"))
 
     f1, f2, f3, f4 = st.columns(4)
-    freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer"], key="intake_freezer_temp")
-    freezer_box = f2.text_input("Freezer / Rack / Box ID", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
+    freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer", "Undocumented"], key="intake_freezer_temp")
+    freezer_box = f2.text_input("Freezer / Rack / Box ID (Blank if undocumented)", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
     storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key="intake_storage_days")
-    storage_until_dt = dt_storage + timedelta(days=int(storage_duration_days))
-    f4.text_input("Stored From -> Until (Auto)", value=f"{dt_storage.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
+    base_storage_dt = dt_storage or datetime.now()
+    storage_until_dt = base_storage_dt + timedelta(days=int(storage_duration_days))
+    f4.text_input("Stored From -> Until (Auto)", value=f"{base_storage_dt.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
 
-    full_freezer_loc = f"{freezer_temp} | {freezer_box.strip()}" if freezer_box.strip() else ""
+    full_freezer_loc = f"{freezer_temp} | {freezer_box.strip()}" if (freezer_box.strip() and freezer_temp != "Undocumented") else ""
 
-    st.subheader("C. Baseline Inclusion / Exclusion Criteria")
+    st.subheader("C. Baseline Inclusion / Exclusion Criteria (Tick Only Documented Items)")
     r1_1, r1_2, r1_3, r1_4 = st.columns(4)
     with r1_1:
         chk_cbc, val_cbc, img_cbc = _criterion_widget("CBC", "cbc", True, "Hb 13.2 / WBC 7.4")
@@ -267,18 +290,19 @@ def render_intake_form(current_user: dict):
 
     ex1, ex2 = st.columns([1, 3])
     exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?", key="excl_chk")
-    exclusion_notes = ex2.text_input("Exclusion / Clinical Notes (if any)", key="excl_notes")
+    exclusion_notes = ex2.text_input("Exclusion / Undocumented Parameter Notes", key="excl_notes")
 
     grid_data = default_20_slot_grid()
     baseline_details = {
-        "plasma_isolation_date": str(isolation_date),
+        "timestamps_undocumented": timestamps_undocumented,
+        "plasma_isolation_date": "" if timestamps_undocumented else str(isolation_date),
         "timeline1_pre_spin_mins": pre_spin_mins,
         "timeline1_pre_spin_days": pre_spin_days,
         "timeline2_post_spin2_to_freezer_mins": post_spin2_cold_chain_mins,
         "spin1_to_spin2_mins": spin1_to_spin2_mins,
         "freezer_temp": freezer_temp,
         "freezer_box": freezer_box.strip(),
-        "storage_start_datetime": dt_storage.strftime("%Y-%m-%d %H:%M"),
+        "storage_start_datetime": base_storage_dt.strftime("%Y-%m-%d %H:%M"),
         "storage_until_datetime": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
         "storage_duration_days": int(storage_duration_days),
         "therapy_negative": chk_therapy_negative,
@@ -307,13 +331,13 @@ def render_intake_form(current_user: dict):
         db_payload = {
             "patient_anon_id": anon_id.strip(),
             "patient_name": encrypt_pii(patient_name.strip()),
-            "age": age,
+            "age": int(age) if age and int(age) > 0 else None,
             "sex": sex,
             "cohort": cohort,
             "collection_datetime": dt_collection,
-            "blood_volume_ml": blood_vol,
+            "blood_volume_ml": float(blood_vol),
             "tube_type": tube_type,
-            "collected_by": collected_by.strip(),
+            "collected_by": collected_by.strip() or "Undocumented",
             "logged_by_email": current_user["email"],
             "cold_chain_transit_mins": post_spin2_cold_chain_mins,
             "protocol_used": protocol_used.strip(),
@@ -334,6 +358,7 @@ def render_intake_form(current_user: dict):
             "aliquot_grid": grid_data,
         }
         extra = {
+            "timestamps_undocumented": timestamps_undocumented,
             "chk_consent": chk_consent,
             "chk_endoscopy": chk_endoscopy,
             "chk_therapy_negative": chk_therapy_negative,
@@ -351,7 +376,7 @@ def render_intake_form(current_user: dict):
             return
 
         if db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=anon_id.strip()).first():
-            st.error(f"Patient ID {anon_id.strip()} already exists. Use Sub-Tab 4 (Patient Master Editor) to update it.")
+            st.error(f"Patient ID {anon_id.strip()} already exists. Use Sub-Tab 4 (Patient Master Sheet) to update it.")
             db.close()
             return
 
@@ -382,15 +407,14 @@ def render_intake_form(current_user: dict):
                         "cohort": cohort,
                         "freezer_location": full_freezer_loc,
                         "storage_until": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
-                        "notes": f"T1 Pre-Spin: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin to Freezer: {post_spin2_cold_chain_mins}m",
+                        "notes": "Timestamps Undocumented at Intake" if timestamps_undocumented else f"T1 Pre-Spin: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin to Freezer: {post_spin2_cold_chain_mins}m",
                     },
                 ))
 
-            # Reminder for ANY missing field
             if missing_list:
                 db.add(CalendarGoalEvent(
                     owner_email=current_user["email"],
-                    title=f"Missing Data Alert [{clean_id} - {patient_name.strip()}]: {'; '.join(missing_list)[:130]}",
+                    title=f"Missing / Undocumented Data [{clean_id} - {patient_name.strip()}]: {'; '.join(missing_list)[:130]}",
                     event_category="Clinical_QC_Reminder",
                     start_time=datetime.now() + timedelta(hours=2),
                     end_time=datetime.now() + timedelta(hours=3),
@@ -398,7 +422,6 @@ def render_intake_form(current_user: dict):
                     urgency="Critical",
                 ))
 
-            # Reminder when planned freezer storage duration expires
             db.add(CalendarGoalEvent(
                 owner_email=current_user["email"],
                 title=f"Freezer Storage Review Due [{clean_id}]: {full_freezer_loc or 'Unassigned Freezer'} ({storage_duration_days}d completed)",
@@ -414,16 +437,14 @@ def render_intake_form(current_user: dict):
             log_activity(current_user, "CREATE", "Clinical_Intake", f"Created intake {clean_id} (QC {qc_status}).")
 
             st.session_state["_last_saved_patient_banner"] = (
-                f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | "
-                f"T1 Blood Hold: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin Cold-Chain: {post_spin2_cold_chain_mins}m | "
-                f"Click 'Start Second / Next Patient Entry' above to log another patient."
+                f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | Saved to F:\\AliquotOS_Vault & mirrored to E:\\"
             )
             if qc_status == "Complete":
-                st.success(f"Saved {clean_id}! QC Passed 100%. Proceed to Sub-Tab 2 to set up Initial 20-Slot Aliquots.")
+                st.success(f"Saved {clean_id}! QC Passed 100%.")
             elif qc_status == "Excluded":
                 st.warning(f"Saved {clean_id} as EXCLUDED.")
             else:
-                st.error(f"Saved {clean_id} with {len(missing_list)} missing item(s) added to Reminders:\n- " + "\n- ".join(missing_list))
+                st.warning(f"Saved {clean_id} with {len(missing_list)} undocumented/missing item(s) flagged for follow-up:\n- " + "\n- ".join(missing_list))
         except Exception as e:
             db.rollback()
             st.error(f"Database error: {e}")

@@ -1,616 +1,821 @@
-﻿import os
 import json
-import string
+import os
+import re
+import shutil
 from datetime import datetime
 import streamlit as st
-import pandas as pd
+import streamlit.components.v1 as components
 from database.models import (
-    SessionLocal, ELNEntry, ELNVersionLog,
-    BioEntity, ClinicalIntakeRecord, ProjectWorkspace,
-    backup_after_commit
+    SessionLocal, ELNEntry, ELNVersionLog, ClinicalIntakeRecord, BioEntity, backup_after_commit
 )
-from storage_router.vault_router import MultiAccountVaultRouter
 from app.audit_logger import log_activity
-from app.pii_crypto import is_visitor_session
 
-ELN_ATTACH_DIR = os.path.join(".temp", "eln_attachments")
-os.makedirs(ELN_ATTACH_DIR, exist_ok=True)
-
-TEMPLATE_STORE_KEY = "__ELN_TEMPLATE_LIBRARY__"
-
-PLATE_DIMS = {
-    "96-well (8 x 12)": (8, 12),
-    "48-well (6 x 8)": (6, 8),
-    "24-well (4 x 6)": (4, 6),
-    "12-well (3 x 4)": (3, 4),
-    "6-well (2 x 3)": (2, 3),
-    "384-well (16 x 24)": (16, 24),
-}
-
-DEFAULT_FORMULA_ROWS = [
-    {"Reagent": "2X ddPCR Supermix (No dUTP)", "1x_uL": 10.0, "Reactions": 10, "Notes": "Bio-Rad"},
-    {"Reagent": "Forward + Reverse Primer Mix", "1x_uL": 1.8, "Reactions": 10, "Notes": "900 nM"},
-    {"Reagent": "FAM/HEX Probe Mix", "1x_uL": 0.5, "Reactions": 10, "Notes": "250 nM"},
-    {"Reagent": "Bisulfite cfDNA Template", "1x_uL": 5.0, "Reactions": 10, "Notes": "Sample"},
-    {"Reagent": "Nuclease-Free Water", "1x_uL": 2.7, "Reactions": 10, "Notes": "QS 20 uL"},
-]
-
-BUILTIN_TEMPLATES = {
-    "QIAamp ccfDNA Extraction Log": {
-        "kind": "text",
-        "text": (
-            "\n### QIAamp MinElute ccfDNA Extraction\n"
-            "- **Input Plasma Volume:** ___ mL\n"
-            "- **Carrier RNA Added:** Yes / No\n"
-            "- **Elution Buffer & Volume:** ___ uL AVE\n"
-            "- **Qubit dsDNA HS Conc:** ___ ng/uL\n"
-        ),
-        "table": None,
-    },
-    "Bisulfite Conversion & Recovery Table": {
-        "kind": "table",
-        "text": "\n**[Bisulfite Conversion Tracking Table Attached Below]**\n",
-        "table": [
-            {"Sample_ID": "", "Input_cfDNA_ng": "", "Kit_Lot": "", "Elution_uL": "15", "Post_BS_ng_uL": "", "Notes": ""},
-            {"Sample_ID": "", "Input_cfDNA_ng": "", "Kit_Lot": "", "Elution_uL": "15", "Post_BS_ng_uL": "", "Notes": ""},
-        ],
-    },
-    "qPCR / dPCR Methylation Run Sheet": {
-        "kind": "table",
-        "text": "\n**[qPCR / dPCR Methylation Run Table Attached Below]**\n",
-        "table": [
-            {"Well": "A1", "Sample_ID": "100% Meth Ctrl", "Target_Gene": "", "Ct_FAM": "", "Ct_HEX": "", "Call": "Positive"},
-            {"Well": "A2", "Sample_ID": "0% Unmeth Ctrl", "Target_Gene": "", "Ct_FAM": "", "Ct_HEX": "", "Call": "Negative"},
-            {"Well": "A3", "Sample_ID": "NTC", "Target_Gene": "", "Ct_FAM": "", "Ct_HEX": "", "Call": "Clean"},
-            {"Well": "A4", "Sample_ID": "", "Target_Gene": "", "Ct_FAM": "", "Ct_HEX": "", "Call": ""},
-        ],
-    },
-}
+F_VAULT = r"F:\AliquotOS_Vault"
+E_VAULT = r"E:\AliquotOS_Temp_Vault"
 
 
-def _make_empty_plate_df(rows: int, cols: int) -> pd.DataFrame:
-    row_labels = list(string.ascii_uppercase[:rows])
-    col_labels = [str(c) for c in range(1, cols + 1)]
-    return pd.DataFrame("", index=row_labels, columns=col_labels)
+def _template_store_path() -> str:
+    root = F_VAULT if os.path.exists("F:\\") else E_VAULT
+    os.makedirs(root, exist_ok=True)
+    return os.path.join(root, "eln_word_templates.json")
 
 
-def _load_saved_templates(db) -> dict:
-    templates = dict(BUILTIN_TEMPLATES)
-    rec = db.query(ProjectWorkspace).filter_by(project_name=TEMPLATE_STORE_KEY).first()
-    if rec and rec.description:
+def _load_templates() -> dict:
+    p = _template_store_path()
+    if os.path.exists(p):
         try:
-            custom = json.loads(rec.description)
-            if isinstance(custom, dict):
-                templates.update(custom)
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
         except Exception:
             pass
-    return templates
+    return {}
 
 
-def _save_custom_template(db, tpl_name: str, kind: str, text_body: str, table_rows: list[dict] | None):
-    rec = db.query(ProjectWorkspace).filter_by(project_name=TEMPLATE_STORE_KEY).first()
-    existing = {}
-    if rec and rec.description:
+def _save_templates(templates: dict) -> None:
+    p = _template_store_path()
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(templates, f, indent=2, ensure_ascii=False)
+    if os.path.exists("E:\\") and p.startswith("F:\\"):
         try:
-            existing = json.loads(rec.description)
+            os.makedirs(E_VAULT, exist_ok=True)
+            shutil.copy2(p, os.path.join(E_VAULT, "eln_word_templates.json"))
         except Exception:
-            existing = {}
-
-    existing[tpl_name] = {
-        "kind": kind,
-        "text": text_body,
-        "table": table_rows,
-    }
-    serialized = json.dumps(existing)
-    if rec:
-        rec.description = serialized
-    else:
-        db.add(ProjectWorkspace(
-            project_name=TEMPLATE_STORE_KEY,
-            description=serialized,
-            lead_email="pdtect@gmail.com",
-        ))
-    db.commit()
-    backup_after_commit()
+            pass
 
 
-def render_notebook_editor(current_user: dict, selected_project: str, chosen_entry_label: str):
+def _extract_mentions_from_html(html_str: str, known_ids: list[str]) -> list[str]:
+    if not html_str:
+        return []
+    plain = re.sub(r"<[^>]+>", " ", html_str)
+    found = []
+    for kid in sorted(known_ids, key=len, reverse=True):
+        if kid == "None":
+            continue
+        if re.search(r"@" + re.escape(kid) + r"(?=$|[\s,.;:)\]])", plain, flags=re.IGNORECASE):
+            if kid not in found:
+                found.append(kid)
+    for m in re.findall(r"@([A-Za-z0-9_\-]+)", plain):
+        clean_m = m.rstrip("-_,.")
+        if clean_m:
+            exact = next((k for k in known_ids if k.lower() == clean_m.lower()), clean_m)
+            if exact not in found:
+                found.append(exact)
+    return found
+
+
+def render_notebook_editor(current_user: dict, selected_project: str, chosen_label: str) -> str:
     db = SessionLocal()
-    visitor_mode = is_visitor_session(current_user)
+    is_new = chosen_label.startswith("+ Create New")
 
-    editing_existing = not chosen_entry_label.startswith("+ Create")
-    existing_obj = None
-    if editing_existing:
-        exp_code_target = chosen_entry_label.split(":")[0]
-        existing_obj = db.query(ELNEntry).filter_by(experiment_code=exp_code_target).first()
+    # Gather all clinical samples and BioEntity derivatives for live @Sample autocomplete
+    sample_catalog = []
+    known_ids = []
+    for r in db.query(ClinicalIntakeRecord).order_by(ClinicalIntakeRecord.patient_anon_id).all():
+        known_ids.append(r.patient_anon_id)
+        sample_catalog.append({
+            "id": r.patient_anon_id,
+            "meta": f"{r.cohort or 'Cohort'} | {r.qc_status or 'Pending'}",
+        })
+    for e in db.query(BioEntity).order_by(BioEntity.registry_id).all():
+        if e.registry_id not in known_ids:
+            known_ids.append(e.registry_id)
+            sample_catalog.append({
+                "id": e.registry_id,
+                "meta": f"{e.entity_type} | {e.project_name or ''}",
+            })
 
-    all_entities = db.query(BioEntity).order_by(BioEntity.registry_id).all()
-    reg_samples = [e.registry_id for e in all_entities]
-    clin_samples = [c.patient_anon_id for c in db.query(ClinicalIntakeRecord).all()]
-    all_sample_ids = ["None"] + sorted(list(set(reg_samples + clin_samples)))
+    existing_entry = None
+    if not is_new:
+        exp_code_target = chosen_label.split("|")[0].strip()
+        existing_entry = db.query(ELNEntry).filter_by(experiment_code=exp_code_target).first()
 
-    m1, m2, m3 = st.columns([1.2, 2, 1.3])
-    exp_code = m1.text_input(
-        "Experiment ID",
-        value=existing_obj.experiment_code if existing_obj else f"EXP-{datetime.now().strftime('%y%m%d-%H%M')}",
-        disabled=editing_existing,
+    if existing_entry:
+        exp_code = existing_entry.experiment_code
+        init_title = existing_entry.title
+        init_html = existing_entry.content_markdown or "<p>Start typing your experiment notes, protocol, or type <b>@</b> to link a sample...</p>"
+        if not init_html.strip().startswith("<"):
+            init_html = "<p>" + init_html.replace("\n", "<br>") + "</p>"
+    else:
+        if "eln_new_exp_code" not in st.session_state:
+            st.session_state["eln_new_exp_code"] = f"EXP-{datetime.now().strftime('%y%m%d-%H%M%S')}"
+        exp_code = st.session_state["eln_new_exp_code"]
+        init_title = ""
+        init_html = "<p>Start typing your experiment notes, protocol, or type <b>@</b> to tag a sample...</p>"
+
+    operator_default = current_user.get("full_name") or current_user.get("email", "Lab Operator")
+    last_stamp = ""
+    if existing_entry and isinstance(existing_entry.comments_json, dict):
+        last_stamp = existing_entry.comments_json.get("login_stamp", "")
+    if not last_stamp:
+        last_stamp = f"Account: {current_user.get('email')} | Operator: {operator_default} | Created: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+
+    h1, h2 = st.columns([2.4, 1.2])
+    title_val = h1.text_input(
+        "Document Title",
+        value=init_title,
+        placeholder="e.g., Bisulfite Conversion & Methylation qPCR Run 01",
+        key=f"word_title_{exp_code}",
     )
-    exp_title = m2.text_input(
-        "Notebook Title",
-        value=existing_obj.title if existing_obj else "",
-        placeholder="e.g., Bisulfite Conversion & ddPCR Run 04",
-        disabled=visitor_mode,
+    entered_by = h2.text_input(
+        "Operator Login Stamp",
+        value=operator_default,
+        key=f"word_op_{exp_code}",
     )
-    default_idx = (
-        all_sample_ids.index(existing_obj.linked_sample_id)
-        if (existing_obj and existing_obj.linked_sample_id in all_sample_ids)
-        else 0
-    )
-    linked_sample = m3.selectbox("Primary Linked Sample ID", all_sample_ids, index=default_idx, disabled=visitor_mode)
 
-    plate_meta = dict(existing_obj.well_plate_json or {}) if (existing_obj and existing_obj.well_plate_json) else {}
-    saved_tagged_samples = list(plate_meta.get("tagged_samples") or [])
+    templates_dict = _load_templates()
 
-    # ---------------------------------------------------------
-    # SAMPLE TAGGING & DIRECT PARENT -> CHILD DERIVATIVE BUILDER
-    # ---------------------------------------------------------
-    with st.expander("Tag Samples & Register Parent -> Child Derivatives Directly to Database", expanded=False):
-        tagged_samples = st.multiselect(
-            "Tag Additional Samples Used in This Notebook Entry",
-            [s for s in all_sample_ids if s != "None"],
-            default=[s for s in saved_tagged_samples if s in all_sample_ids],
-            disabled=visitor_mode,
-            key=f"eln_tagged_{exp_code}",
-        )
+    # Build the self-contained MS Word-like Rich Document Editor inside a single unified canvas
+    doc_payload_json = json.dumps({
+        "exp_code": exp_code,
+        "stamp": last_stamp,
+        "initial_html": init_html,
+        "samples": sample_catalog,
+        "templates": templates_dict,
+    })
 
-        if linked_sample != "None":
-            ent = db.query(BioEntity).filter_by(registry_id=linked_sample).first()
-            if ent:
-                parent_info = "Root Sample"
-                if ent.parent_id:
-                    p_obj = db.query(BioEntity).filter_by(id=ent.parent_id).first()
-                    if p_obj:
-                        parent_info = f"{p_obj.registry_id} ({p_obj.entity_type})"
-                children = db.query(BioEntity).filter_by(parent_id=ent.id).all()
-                child_str = ", ".join([f"{c.registry_id} ({c.entity_type})" for c in children]) or "None yet"
-                st.markdown(f"**Current Sample Lineage (`{linked_sample}`):** Parent = `{parent_info}` | Children = `{child_str}`")
+    word_html = f"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * {{ box-sizing: border-box; font-family: 'Segoe UI', Calibri, Arial, sans-serif; }}
+  body {{ margin: 0; padding: 0; background: #F1F5F9; }}
+  .word-shell {{
+    border: 1px solid #CBD5E1;
+    border-radius: 10px;
+    background: #F8FAFC;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  }}
+  .ribbon {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 12px;
+    background: #FFFFFF;
+    border-bottom: 1px solid #CBD5E1;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }}
+  .ribbon button, .ribbon select {{
+    border: 1px solid #CBD5E1;
+    background: #F8FAFC;
+    color: #1E293B;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }}
+  .ribbon button:hover {{ background: #E2E8F0; }}
+  .ribbon button.primary {{
+    background: #0F5C66;
+    color: #FFFFFF;
+    border-color: #0F5C66;
+  }}
+  .ribbon button.primary:hover {{ background: #0B464E; }}
+  .ribbon .sep {{ width: 1px; height: 22px; background: #CBD5E1; margin: 0 2px; }}
 
-        if not visitor_mode:
-            st.markdown("---")
-            st.markdown("**Create New Child Derivative Sample Directly in Database**")
-            d1, d2, d3, d4 = st.columns([1.2, 1.3, 1.4, 1.1])
-            parent_choices = reg_samples if reg_samples else [s for s in clin_samples]
-            default_p_idx = (
-                parent_choices.index(linked_sample)
-                if linked_sample in parent_choices
-                else (parent_choices.index(f"{linked_sample}-RAW") if f"{linked_sample}-RAW" in parent_choices else 0)
-            ) if parent_choices else 0
+  .page-container {{
+    padding: 18px 22px;
+    max-height: 760px;
+    overflow-y: auto;
+    background: #E2E8F0;
+  }}
+  .word-page {{
+    background: #FFFFFF;
+    min-height: 640px;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 28px 36px;
+    border: 1px solid #CBD5E1;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    border-radius: 4px;
+  }}
+  .doc-header {{
+    border-bottom: 2px solid #0F5C66;
+    padding-bottom: 8px;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #475569;
+  }}
+  #editor {{
+    min-height: 520px;
+    outline: none;
+    font-size: 14px;
+    line-height: 1.6;
+    color: #0F172A;
+  }}
 
-            parent_reg = d1.selectbox(
-                "Parent Sample ID",
-                parent_choices if parent_choices else ["No Parent Samples Yet"],
-                index=default_p_idx,
-                key=f"deriv_parent_{exp_code}",
-            )
-            deriv_type = d2.selectbox(
-                "Child Derivative Type",
-                ["cfDNA_Extract", "Bisulfite_Converted_DNA", "qPCR_Library", "dPCR_Reaction_Pool", "gDNA_Extract", "Custom_Derivative"],
-                key=f"deriv_type_{exp_code}",
-            )
-            suggested_child = f"{parent_reg}-cfDNA1" if parent_choices else "SAMPLE-DERIV-01"
-            child_reg_id = d3.text_input(
-                "New Child Sample Code / ID",
-                value=suggested_child,
-                key=f"deriv_child_id_{exp_code}",
-            )
-            child_vol_conc = d4.text_input(
-                "Volume / Conc",
-                placeholder="e.g., 35 uL | 1.8 ng/uL",
-                key=f"deriv_meta_{exp_code}",
-            )
-            child_desc_name = st.text_input(
-                "Child Sample Label / Description",
-                placeholder="e.g., Eluted cfDNA from 2 mL Colon plasma (QIAamp MinElute)",
-                key=f"deriv_name_{exp_code}",
-            )
+  /* Resizable, MS Word-style inline tables inside the document */
+  #editor table.eln-table {{
+    border-collapse: collapse;
+    margin: 14px 0;
+    width: 100%;
+    table-layout: fixed;
+  }}
+  #editor table.eln-table th, #editor table.eln-table td {{
+    border: 1px solid #94A3B8;
+    padding: 6px 8px;
+    min-width: 60px;
+    vertical-align: top;
+    word-wrap: break-word;
+    resize: horizontal;
+    overflow: auto;
+  }}
+  #editor table.eln-table th {{
+    background: #F1F5F9;
+    font-weight: 700;
+    color: #0F172A;
+  }}
 
-            if st.button("Create Parent -> Child Derivative in Database", type="secondary", key=f"btn_create_deriv_{exp_code}"):
-                clean_child = child_reg_id.strip()
-                if not parent_choices or parent_reg == "No Parent Samples Yet":
-                    st.error("Create or log a parent sample first before deriving a child sample.")
-                elif not clean_child:
-                    st.error("Enter a Child Sample Code / ID.")
-                elif db.query(BioEntity).filter_by(registry_id=clean_child).first():
-                    st.error(f"Sample ID `{clean_child}` already exists in the database.")
-                else:
-                    parent_obj = db.query(BioEntity).filter_by(registry_id=parent_reg).first()
-                    if not parent_obj:
-                        clin_obj = db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=parent_reg).first()
-                        parent_obj = BioEntity(
-                            registry_id=parent_reg,
-                            name=f"{parent_reg} - Primary Sample",
-                            entity_type="Primary_Clinical_Sample",
-                            project_name=selected_project,
-                            metadata_json={"cohort": clin_obj.cohort if clin_obj else selected_project},
-                        )
-                        db.add(parent_obj)
-                        db.flush()
+  /* Inline 96-Well Plate inside the Word Document */
+  .plate-block {{
+    border: 1px solid #94A3B8;
+    border-radius: 8px;
+    padding: 10px;
+    margin: 14px 0;
+    background: #F8FAFC;
+    user-select: none;
+  }}
+  .plate-toolbar {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }}
+  .plate-toolbar input, .plate-toolbar select, .plate-toolbar button {{
+    font-size: 11px;
+    padding: 4px 7px;
+    border: 1px solid #CBD5E1;
+    border-radius: 5px;
+  }}
+  table.well-grid {{
+    border-collapse: collapse;
+    width: 100%;
+    background: #FFFFFF;
+    table-layout: fixed;
+  }}
+  table.well-grid th, table.well-grid td {{
+    border: 1px solid #CBD5E1;
+    text-align: center;
+    font-size: 10px;
+    padding: 4px 2px;
+    height: 34px;
+    overflow: hidden;
+  }}
+  table.well-grid td.well-cell {{
+    cursor: pointer;
+    user-select: text;
+  }}
+  table.well-grid td.well-selected {{
+    outline: 2px solid #0F5C66;
+    outline-offset: -2px;
+  }}
 
-                    new_child = BioEntity(
-                        registry_id=clean_child,
-                        name=child_desc_name.strip() or f"{clean_child} ({deriv_type})",
-                        entity_type=deriv_type,
-                        project_name=selected_project,
-                        parent_id=parent_obj.id,
-                        metadata_json={
-                            "derived_in_eln": exp_code.strip(),
-                            "parent_registry_id": parent_reg,
-                            "volume_conc": child_vol_conc.strip(),
-                            "notes": child_desc_name.strip(),
-                        },
-                    )
-                    db.add(new_child)
-                    db.commit()
-                    backup_after_commit()
-                    log_activity(
-                        current_user,
-                        "CREATE",
-                        "ELN_Sample_Derivative",
-                        f"Derived child sample '{clean_child}' ({deriv_type}) from parent '{parent_reg}' inside {exp_code}.",
-                    )
-                    if clean_child not in tagged_samples:
-                        tagged_samples.append(clean_child)
-                    st.success(f"Created derivative `{clean_child}` under parent `{parent_reg}` in the database!")
-                    st.rerun()
+  /* @Sample Pill Tag inside Document */
+  .sample-pill {{
+    display: inline-block;
+    background: #CCFBF1;
+    color: #0F766E;
+    border: 1px solid #14B8A6;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    margin: 0 2px;
+  }}
 
-    # 3 Clean Tabs (Formula/Results Table is now an inline insertable block inside Tab 1)
-    t_notes, t_proto, t_attach = st.tabs([
-        "Notes, Templates & Insertable Tables",
-        "Protocol & Change Log",
-        "Attachments (Gels / Traces)",
-    ])
+  /* Floating @Autocomplete Menu */
+  #atPopup {{
+    display: none;
+    position: fixed;
+    background: #FFFFFF;
+    border: 1px solid #0F5C66;
+    border-radius: 8px;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+    z-index: 9999;
+    min-width: 240px;
+    max-height: 200px;
+    overflow-y: auto;
+  }}
+  .at-item {{
+    padding: 7px 12px;
+    cursor: pointer;
+    border-bottom: 1px solid #F1F5F9;
+    font-size: 12px;
+  }}
+  .at-item:hover {{ background: #E0F2F1; }}
 
-    # ---------------------------------------------------------
-    # TAB 1: NOTES, 1-CLICK TEMPLATES & INLINE INSERTABLE TABLES
-    # ---------------------------------------------------------
-    with t_notes:
-        buf_key = f"notes_buf_{exp_code}"
-        plate_open_key = f"plate_open_{exp_code}"
-        ctable_open_key = f"ctable_open_{exp_code}"
-        ctable_df_key = f"ctable_df_{exp_code}"
-        ftable_open_key = f"ftable_open_{exp_code}"
-        ftable_df_key = f"ftable_df_{exp_code}"
+  /* Windows-Style Modal Popups inside the Word Canvas */
+  .modal-backdrop {{
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    z-index: 9990;
+    align-items: center;
+    justify-content: center;
+  }}
+  .modal-box {{
+    background: #FFFFFF;
+    border-radius: 10px;
+    padding: 18px 20px;
+    width: 380px;
+    max-width: 92vw;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.25);
+  }}
+  .modal-box h4 {{ margin: 0 0 10px 0; color: #0F172A; }}
+  .modal-row {{ margin-bottom: 10px; font-size: 12px; }}
+  .modal-row label {{ display: block; font-weight: 600; margin-bottom: 4px; color: #334155; }}
+  .modal-row input, .modal-row select {{
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+  }}
+  .modal-actions {{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }}
+</style>
+</head>
+<body>
+<div class="word-shell">
+  <!-- MS WORD STYLE RIBBON -->
+  <div class="ribbon">
+    <button type="button" onclick="fmt('bold')" title="Bold"><b>B</b></button>
+    <button type="button" onclick="fmt('italic')" title="Italic"><i>I</i></button>
+    <button type="button" onclick="fmt('underline')" title="Underline"><u>U</u></button>
+    <button type="button" onclick="fmt('formatBlock', 'H3')" title="Section Heading">H3</button>
+    <button type="button" onclick="fmt('insertUnorderedList')" title="Bullet List">• List</button>
+    <div class="sep"></div>
+    <button type="button" class="primary" onclick="openTableModal()">+ Insert Table</button>
+    <button type="button" onclick="tableAddRow()">+ Row</button>
+    <button type="button" onclick="tableDelRow()">- Row</button>
+    <button type="button" onclick="tableAddCol()">+ Col</button>
+    <button type="button" onclick="tableDelCol()">- Col</button>
+    <div class="sep"></div>
+    <button type="button" class="primary" onclick="insert96WellPlate()">+ Insert 96-Well Plate</button>
+    <div class="sep"></div>
+    <button type="button" onclick="openSaveTemplateModal()">Save Selection as Template</button>
+    <button type="button" onclick="openLoadTemplateModal()">Insert Previous Template</button>
+  </div>
 
-        if buf_key not in st.session_state:
-            st.session_state[buf_key] = existing_obj.content_markdown if existing_obj else ""
-        if plate_open_key not in st.session_state:
-            st.session_state[plate_open_key] = bool(plate_meta.get("grid"))
-        if ctable_open_key not in st.session_state:
-            st.session_state[ctable_open_key] = bool(plate_meta.get("custom_table"))
-        if ftable_open_key not in st.session_state:
-            st.session_state[ftable_open_key] = bool(existing_obj and existing_obj.results_table_json)
+  <!-- MS WORD DOCUMENT SHEET -->
+  <div class="page-container">
+    <div class="word-page">
+      <div class="doc-header">
+        <span><b>Entry ID:</b> <span id="hdrExpCode"></span></span>
+        <span id="hdrStamp"></span>
+      </div>
+      <div id="editor" contenteditable="true" spellcheck="true"></div>
+    </div>
+  </div>
+</div>
 
-        if ctable_df_key not in st.session_state:
-            saved_ct = plate_meta.get("custom_table")
-            if saved_ct and isinstance(saved_ct, list) and len(saved_ct) > 0:
-                st.session_state[ctable_df_key] = pd.DataFrame(saved_ct)
-            else:
-                st.session_state[ctable_df_key] = pd.DataFrame([
-                    {"Sample_Code": "", "Parameter_1": "", "Parameter_2": "", "Result_Notes": ""},
-                    {"Sample_Code": "", "Parameter_1": "", "Parameter_2": "", "Result_Notes": ""},
-                ])
+<!-- FLOATING @SAMPLE AUTOCOMPLETE POPUP -->
+<div id="atPopup"></div>
 
-        if ftable_df_key not in st.session_state:
-            saved_ft = existing_obj.results_table_json if (existing_obj and existing_obj.results_table_json) else DEFAULT_FORMULA_ROWS
-            clean_ft = [{k: v for k, v in r.items() if k != "Total_MasterMix_uL"} for r in saved_ft]
-            st.session_state[ftable_df_key] = pd.DataFrame(clean_ft if clean_ft else DEFAULT_FORMULA_ROWS)
+<!-- POPUP 1: INSERT TABLE (ROWS x COLS) -->
+<div id="tableModal" class="modal-backdrop">
+  <div class="modal-box">
+    <h4>Insert Table into Document</h4>
+    <div class="modal-row">
+      <label>Number of Rows</label>
+      <input type="number" id="tblRowsInp" value="4" min="1" max="50" />
+    </div>
+    <div class="modal-row">
+      <label>Number of Columns</label>
+      <input type="number" id="tblColsInp" value="4" min="1" max="20" />
+    </div>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModals()">Cancel</button>
+      <button type="button" style="background:#0F5C66;color:#fff;border:none;padding:6px 12px;border-radius:6px;" onclick="confirmInsertTable()">Insert Table</button>
+    </div>
+  </div>
+</div>
 
-        # Row 1: 1-Click Reusable Typing & Table Template Bar
-        templates_dict = _load_saved_templates(db)
-        if not visitor_mode:
-            t_col1, t_col2 = st.columns([2.6, 1.2])
-            chosen_tpl = t_col1.selectbox(
-                "1-Click Typing / Table Template Library",
-                list(templates_dict.keys()),
-                key=f"sel_tpl_{exp_code}",
-            )
-            if t_col2.button("Insert Selected Template", type="secondary", use_container_width=True, key=f"btn_ins_tpl_{exp_code}"):
-                tpl_obj = templates_dict[chosen_tpl]
-                if tpl_obj.get("text"):
-                    st.session_state[buf_key] += tpl_obj["text"]
-                if tpl_obj.get("table"):
-                    st.session_state[ctable_df_key] = pd.DataFrame(tpl_obj["table"])
-                    st.session_state[ctable_open_key] = True
-                st.rerun()
+<!-- POPUP 2: SAVE SELECTION / DOCUMENT AS TEMPLATE -->
+<div id="saveTplModal" class="modal-backdrop">
+  <div class="modal-box">
+    <h4>Save Selection or Page as Template</h4>
+    <div class="modal-row">
+      <label>Template Name</label>
+      <input type="text" id="tplNameInp" placeholder="e.g., Bisulfite_qPCR_Run_Sheet" />
+    </div>
+    <div class="modal-row">
+      <label>What to Save</label>
+      <select id="tplScopeInp">
+        <option value="selection">Selected Text / Table / Plate (Highlighted)</option>
+        <option value="whole">Entire Notebook Document</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModals()">Cancel</button>
+      <button type="button" style="background:#0F5C66;color:#fff;border:none;padding:6px 12px;border-radius:6px;" onclick="confirmSaveTemplate()">Save Template</button>
+    </div>
+  </div>
+</div>
 
-            # Row 2: Inline Block Insertion Toolbar (Custom Table, Master-Mix Formula Table, Well Plate, Day Header, QC)
-            b1, b2, b3, b4, b5 = st.columns(5)
-            if b1.button("+ Insert Custom Table", use_container_width=True, key=f"btn_open_ctbl_{exp_code}"):
-                st.session_state[ctable_open_key] = True
-                if "[Custom Data Table Attached Below]" not in st.session_state[buf_key]:
-                    st.session_state[buf_key] += "\n\n**[Custom Data Table Attached Below]**\n"
-                st.rerun()
-            if b2.button("+ Insert Formula Table", use_container_width=True, key=f"btn_open_ftbl_{exp_code}"):
-                st.session_state[ftable_open_key] = True
-                if "[Master-Mix / Formula Table Attached Below]" not in st.session_state[buf_key]:
-                    st.session_state[buf_key] += "\n\n**[Master-Mix / Formula Table Attached Below]**\n"
-                st.rerun()
-            if b3.button("+ Insert Well Plate", use_container_width=True, key=f"btn_plt_{exp_code}"):
-                st.session_state[plate_open_key] = True
-                if "[Well Plate Layout Attached Below]" not in st.session_state[buf_key]:
-                    st.session_state[buf_key] += "\n\n**[Well Plate Layout Attached Below]**\n"
-                st.rerun()
-            if b4.button("+ Insert Day Header", use_container_width=True, key=f"btn_day_{exp_code}"):
-                st.session_state[buf_key] += f"\n\n### {datetime.now().strftime('%A, %d %B %Y (%H:%M)')}\n- **Objective:** \n- **Observations:** \n"
-                st.rerun()
-            if b5.button("+ Insert QC Block", use_container_width=True, key=f"btn_qc_{exp_code}"):
-                st.session_state[buf_key] += "\n\n> **QC Checkpoint:** Qubit Conc = ___ ng/uL | Fragment Peak = ___ bp\n"
-                st.rerun()
+<!-- POPUP 3: INSERT PREVIOUS TEMPLATE -->
+<div id="loadTplModal" class="modal-backdrop">
+  <div class="modal-box">
+    <h4>Insert Previous Template</h4>
+    <div class="modal-row">
+      <label>Choose Saved Template</label>
+      <select id="tplSelectList"></select>
+    </div>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModals()">Cancel</button>
+      <button type="button" style="background:#0F5C66;color:#fff;border:none;padding:6px 12px;border-radius:6px;" onclick="confirmLoadTemplate()">Insert at Cursor</button>
+    </div>
+  </div>
+</div>
 
-        notes_text = st.text_area(
-            "Experiment Notes (Markdown + @mentions)",
-            value=st.session_state[buf_key],
-            height=210,
-            key=f"ta_{exp_code}",
-            disabled=visitor_mode,
-        )
-        st.session_state[buf_key] = notes_text
+<script>
+  const INIT_DATA = {doc_payload_json};
+  const editor = document.getElementById('editor');
+  const atPopup = document.getElementById('atPopup');
+  let savedRange = null;
+  let activeTable = null;
+  let activeCell = null;
+  let localTemplates = Object.assign({{}}, INIT_DATA.templates || {{}});
 
-        # ---------------------------------------------------------
-        # INSERTABLE BLOCK A: CUSTOM MULTI-CELL TABLE (Add Rows / Columns / Cells)
-        # ---------------------------------------------------------
-        custom_table_records = None
-        if st.session_state[ctable_open_key]:
-            st.markdown("---")
-            st.subheader("Custom Notebook Data Table (Add Rows / Columns / Cells)")
-            if not visitor_mode:
-                cc1, cc2, cc3, cc4 = st.columns([1.6, 0.9, 1.3, 0.9])
-                new_col_name = cc1.text_input("New Column Header", placeholder="e.g., Ct_Value or Elution_uL", key=f"new_col_{exp_code}")
-                if cc2.button("+ Add Column", use_container_width=True, key=f"btn_add_col_{exp_code}"):
-                    clean_c = new_col_name.strip().replace(" ", "_")
-                    cur_df = st.session_state[ctable_df_key].copy()
-                    if clean_c and clean_c not in cur_df.columns:
-                        cur_df[clean_c] = ""
-                        st.session_state[ctable_df_key] = cur_df
-                        st.rerun()
+  document.getElementById('hdrExpCode').textContent = INIT_DATA.exp_code;
+  document.getElementById('hdrStamp').textContent = INIT_DATA.stamp;
+  editor.innerHTML = INIT_DATA.initial_html;
 
-                cur_cols = list(st.session_state[ctable_df_key].columns)
-                del_col = cc3.selectbox("Column to Remove", cur_cols, key=f"del_col_sel_{exp_code}")
-                if cc4.button("Remove Col", use_container_width=True, key=f"btn_del_col_{exp_code}"):
-                    if len(cur_cols) > 1:
-                        cur_df = st.session_state[ctable_df_key].drop(columns=[del_col])
-                        st.session_state[ctable_df_key] = cur_df
-                        st.rerun()
+  function saveSelection() {{
+    const sel = window.getSelection();
+    if (sel.rangeCount > 0) {{
+      const r = sel.getRangeAt(0);
+      if (editor.contains(r.commonAncestorContainer)) {{
+        savedRange = r.cloneRange();
+      }}
+    }}
+  }}
 
-            st.caption("Click '+' at the bottom of the table to add new rows/cells, or click any cell to edit:")
-            edited_custom_df = st.data_editor(
-                st.session_state[ctable_df_key],
-                num_rows="dynamic" if not visitor_mode else "fixed",
-                use_container_width=True,
-                key=f"ctbl_editor_{exp_code}",
-            )
-            st.session_state[ctable_df_key] = edited_custom_df
-            custom_table_records = edited_custom_df.fillna("").to_dict(orient="records")
+  function restoreSelection() {{
+    editor.focus();
+    if (savedRange) {{
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(savedRange);
+    }}
+  }}
 
-            if not visitor_mode and st.button("Remove Custom Table Block", key=f"btn_rm_ctbl_{exp_code}"):
-                st.session_state[ctable_open_key] = False
-                custom_table_records = None
-                st.rerun()
+  function syncToStreamlit(extraAction) {{
+    const payload = {{
+      html: editor.innerHTML,
+      templates: localTemplates,
+      action: extraAction || 'sync'
+    }};
+    window.parent.postMessage({{
+      isStreamlitMessage: true,
+      type: 'streamlit:setComponentValue',
+      value: JSON.stringify(payload)
+    }}, '*');
+  }}
 
-        # ---------------------------------------------------------
-        # INSERTABLE BLOCK B: MASTER-MIX / FORMULA CALCULATION TABLE
-        # ---------------------------------------------------------
-        results_records = []
-        if st.session_state[ftable_open_key]:
-            st.markdown("---")
-            st.subheader("Master-Mix & Formula Calculation Table")
-            st.caption("Edit `1x_uL` and `Reactions` (or click '+' to add reagents) - `Total_MasterMix_uL` computes automatically.")
-            edited_formula_df = st.data_editor(
-                st.session_state[ftable_df_key],
-                num_rows="dynamic" if not visitor_mode else "fixed",
-                use_container_width=True,
-                key=f"ftbl_editor_{exp_code}",
-            )
-            st.session_state[ftable_df_key] = edited_formula_df
-            calc_df = edited_formula_df.copy()
-            if "1x_uL" in calc_df.columns and "Reactions" in calc_df.columns:
-                calc_df["Total_MasterMix_uL"] = (
-                    pd.to_numeric(calc_df["1x_uL"], errors="coerce").fillna(0)
-                    * pd.to_numeric(calc_df["Reactions"], errors="coerce").fillna(0)
-                )
-                st.dataframe(calc_df, use_container_width=True, hide_index=True)
-            results_records = calc_df.fillna("").to_dict(orient="records")
+  editor.addEventListener('keyup', () => {{ saveSelection(); checkAtMention(); syncToStreamlit(); }});
+  editor.addEventListener('mouseup', () => {{ saveSelection(); trackActiveTable(); }});
+  editor.addEventListener('input', () => {{ syncToStreamlit(); }});
 
-            if not visitor_mode and st.button("Remove Formula Table Block", key=f"btn_rm_ftbl_{exp_code}"):
-                st.session_state[ftable_open_key] = False
-                results_records = []
-                st.rerun()
+  function fmt(cmd, val) {{
+    restoreSelection();
+    document.execCommand(cmd, false, val || null);
+    syncToStreamlit();
+  }}
 
-        # ---------------------------------------------------------
-        # SAVE CURRENT TYPING OR TABLE AS REUSABLE 1-CLICK TEMPLATE
-        # ---------------------------------------------------------
-        if not visitor_mode:
-            with st.expander("Save Current Typing or Table as a Reusable 1-Click Template"):
-                st1, st2, st3 = st.columns([2, 1.3, 1])
-                new_tpl_name = st1.text_input("Template Name", placeholder="e.g., CRC Bisulfite PCR Setup", key=f"save_tpl_name_{exp_code}")
-                tpl_scope = st2.selectbox(
-                    "What to Save",
-                    ["Current Text + Table", "Current Text Only", "Current Table Only"],
-                    key=f"save_tpl_scope_{exp_code}",
-                )
-                if st3.button("Save Template", type="secondary", use_container_width=True, key=f"btn_save_tpl_{exp_code}"):
-                    if not new_tpl_name.strip():
-                        st.error("Enter a Template Name.")
-                    else:
-                        save_txt = f"\n{notes_text}\n" if "Text" in tpl_scope else ""
-                        save_tbl = custom_table_records if ("Table" in tpl_scope and custom_table_records) else None
-                        _save_custom_template(db, new_tpl_name.strip(), tpl_scope, save_txt, save_tbl)
-                        st.success(f"Saved template '{new_tpl_name.strip()}'! It is now available in the 1-Click dropdown.")
-                        st.rerun()
+  function trackActiveTable() {{
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    let node = sel.anchorNode;
+    activeCell = null;
+    activeTable = null;
+    while (node && node !== editor) {{
+      if (node.nodeName === 'TD' || node.nodeName === 'TH') activeCell = node;
+      if (node.nodeName === 'TABLE' && node.classList.contains('eln-table')) {{
+        activeTable = node;
+        break;
+      }}
+      node = node.parentNode;
+    }}
+  }}
 
-        # ---------------------------------------------------------
-        # INSERTABLE BLOCK C: INTERACTIVE WELL PLATE
-        # ---------------------------------------------------------
-        if st.session_state[plate_open_key]:
-            st.markdown("---")
-            st.subheader("Interactive Experiment Well Plate")
-            p_c1, p_c2, p_c3 = st.columns([1.3, 1.7, 1])
-            saved_fmt = plate_meta.get("format", "96-well (8 x 12)")
-            fmt_list = list(PLATE_DIMS.keys())
-            plate_size = p_c1.selectbox(
-                "Plate Format",
-                fmt_list,
-                index=fmt_list.index(saved_fmt) if saved_fmt in fmt_list else 0,
-                key=f"pfmt_{exp_code}",
-                disabled=visitor_mode,
-            )
-            plate_title = p_c2.text_input(
-                "Plate Name / Assay Label",
-                value=plate_meta.get("summary", "ddPCR / Bisulfite Plate 01"),
-                key=f"pttl_{exp_code}",
-                disabled=visitor_mode,
-            )
-            if not visitor_mode and p_c3.button("Remove Plate Block", key=f"rm_plt_{exp_code}"):
-                st.session_state[plate_open_key] = False
-                plate_meta.pop("grid", None)
-                st.rerun()
+  function closeModals() {{
+    document.getElementById('tableModal').style.display = 'none';
+    document.getElementById('saveTplModal').style.display = 'none';
+    document.getElementById('loadTplModal').style.display = 'none';
+  }}
 
-            n_rows, n_cols = PLATE_DIMS[plate_size]
-            saved_grid = plate_meta.get("grid")
-            if saved_grid and plate_meta.get("format") == plate_size:
-                plate_df = pd.DataFrame(saved_grid)
-            else:
-                plate_df = _make_empty_plate_df(n_rows, n_cols)
+  function openTableModal() {{
+    saveSelection();
+    document.getElementById('tableModal').style.display = 'flex';
+  }}
 
-            edited_plate_df = st.data_editor(plate_df, use_container_width=True, key=f"pedit_{exp_code}_{plate_size}")
-            plate_meta["format"] = plate_size
-            plate_meta["summary"] = plate_title
-            plate_meta["grid"] = edited_plate_df.to_dict()
-        else:
-            plate_meta.pop("grid", None)
+  function confirmInsertTable() {{
+    const rCount = Math.max(1, parseInt(document.getElementById('tblRowsInp').value || '4', 10));
+    const cCount = Math.max(1, parseInt(document.getElementById('tblColsInp').value || '4', 10));
+    closeModals();
+    restoreSelection();
 
-        plate_meta["custom_table"] = custom_table_records
-        plate_meta["tagged_samples"] = tagged_samples
+    let html = '<table class="eln-table"><thead><tr>';
+    for (let c = 0; c < cCount; c++) html += '<th>Col ' + (c + 1) + '</th>';
+    html += '</tr></thead><tbody>';
+    for (let r = 0; r < rCount; r++) {{
+      html += '<tr>';
+      for (let c = 0; c < cCount; c++) html += '<td></td>';
+      html += '</tr>';
+    }}
+    html += '</tbody></table><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    syncToStreamlit();
+  }}
 
-    # ---------------------------------------------------------
-    # TAB 2: PROTOCOL & CHANGE SUMMARY
-    # ---------------------------------------------------------
-    with t_proto:
-        tpl = st.selectbox(
-            "Load Standard SOP Template",
-            ["Keep Current", "QIAamp Circulating Nucleic Acid Extraction", "EZ DNA Methylation-Gold Bisulfite Conversion", "ddPCR Methylation Assay Setup"],
-            disabled=visitor_mode,
-        )
-        default_proto = existing_obj.protocol_text if (existing_obj and existing_obj.protocol_text) else (
-            "1. Thaw plasma aliquots on ice.\n2. Lyse with Proteinase K at 60C for 30 min.\n3. Elute cfDNA in 35 uL AVE buffer."
-        )
-        if tpl != "Keep Current" and not (existing_obj and existing_obj.protocol_text):
-            default_proto = f"### SOP: {tpl}\n1. Prepare fresh reagents.\n2. Include 100% Methylated, 0% Unmethylated, and NTC controls.\n3. Log lot numbers."
-        protocol_text = st.text_area("Step-by-Step Protocol", value=default_proto, height=200, disabled=visitor_mode)
-        change_summary = st.text_input(
-            "Revision Summary (Who changed what)",
-            value="Initial creation" if not existing_obj else "Updated protocol/notes/table",
-            disabled=visitor_mode,
-        )
+  function tableAddRow() {{
+    trackActiveTable();
+    if (!activeTable) return alert('Click inside any table cell first.');
+    const cols = activeTable.rows[0].cells.length;
+    const row = activeTable.insertRow(activeCell ? activeCell.parentNode.rowIndex + 1 : -1);
+    for (let i = 0; i < cols; i++) row.insertCell(i).innerHTML = '';
+    syncToStreamlit();
+  }}
 
-    # ---------------------------------------------------------
-    # TAB 3: ATTACHMENTS
-    # ---------------------------------------------------------
-    with t_attach:
-        saved_attach = list(existing_obj.attachments_json or []) if existing_obj else []
-        if not visitor_mode:
-            uploaded_imgs = st.file_uploader(
-                "Attach Gel Photos, Bioanalyzer Traces, or CSVs",
-                type=["png", "jpg", "jpeg", "pdf", "csv"],
-                accept_multiple_files=True,
-            )
-            if uploaded_imgs:
-                for f_obj in uploaded_imgs:
-                    f_path = os.path.join(ELN_ATTACH_DIR, f"{exp_code}_{f_obj.name}")
-                    with open(f_path, "wb") as f:
-                        f.write(f_obj.getbuffer())
-                    ref = MultiAccountVaultRouter.upload_file("ELN", f_path)
-                    keep = ref if ref.startswith("gdrive://") else f_path
-                    if keep not in saved_attach:
-                        saved_attach.append(keep)
-        for ap in saved_attach:
-            st.caption(f"`{os.path.basename(ap)}`")
-            if ap.lower().endswith((".png", ".jpg", ".jpeg")) and os.path.exists(ap):
-                st.image(ap, width=260)
+  function tableDelRow() {{
+    trackActiveTable();
+    if (!activeTable || activeTable.rows.length <= 1) return;
+    const idx = activeCell ? activeCell.parentNode.rowIndex : activeTable.rows.length - 1;
+    if (idx > 0) activeTable.deleteRow(idx);
+    syncToStreamlit();
+  }}
 
-    # ---------------------------------------------------------
-    # SAVE ENTRY & RECORD VERSION HISTORY
-    # ---------------------------------------------------------
-    if visitor_mode:
-        st.info("Visitor / Observer Mode: Notebook entries are read-only.")
-    elif st.button("Save Notebook Entry & Log Version", type="primary"):
-        if not exp_title.strip():
-            st.error("Please enter a Notebook Title.")
-        else:
-            new_ver = (existing_obj.version_number + 1) if existing_obj else 1
+  function tableAddCol() {{
+    trackActiveTable();
+    if (!activeTable) return alert('Click inside any table cell first.');
+    for (let r = 0; r < activeTable.rows.length; r++) {{
+      const cell = r === 0 ? document.createElement('th') : document.createElement('td');
+      cell.innerHTML = r === 0 ? 'New Col' : '';
+      activeTable.rows[r].appendChild(cell);
+    }}
+    syncToStreamlit();
+  }}
 
-            eln_snapshot = {
-                "project_name": selected_project,
-                "experiment_code": exp_code.strip(),
-                "title": exp_title.strip(),
-                "author_email": current_user["email"],
-                "linked_sample_id": None if linked_sample == "None" else linked_sample,
-                "tagged_samples": tagged_samples,
-                "protocol_text": protocol_text,
-                "content_markdown": notes_text,
-                "results_table": results_records,
-                "well_plate": plate_meta,
-                "version": new_ver,
+  function tableDelCol() {{
+    trackActiveTable();
+    if (!activeTable || activeTable.rows[0].cells.length <= 1) return;
+    const colIdx = activeCell ? activeCell.cellIndex : activeTable.rows[0].cells.length - 1;
+    for (let r = 0; r < activeTable.rows.length; r++) {{
+      activeTable.rows[r].deleteCell(colIdx);
+    }}
+    syncToStreamlit();
+  }}
+
+  function insert96WellPlate() {{
+    saveSelection();
+    restoreSelection();
+    const rows = ['A','B','C','D','E','F','G','H'];
+    const uid = 'plt_' + Date.now();
+    let html = `<div class="plate-block" contenteditable="false" id="${{uid}}">
+      <div class="plate-toolbar">
+        <b contenteditable="true">96-Well Assay Plate</b>
+        <select id="${{uid}}_color">
+          <option value="#CCFBF1">Plasma / Sample (Teal)</option>
+          <option value="#DBEAFE">cfDNA Extract (Blue)</option>
+          <option value="#EDE9FE">Bisulfite DNA (Purple)</option>
+          <option value="#FEE2E2">100% Meth Ctrl (Red)</option>
+          <option value="#FEF3C7">0% Unmeth Ctrl (Amber)</option>
+          <option value="#E2E8F0">NTC / Blank (Gray)</option>
+          <option value="#FFFFFF">Clear / Empty</option>
+        </select>
+        <input type="text" id="${{uid}}_lbl" placeholder="Well label (e.g. A001-cfDNA)" />
+        <button type="button" onclick="applyPlateStyle('${{uid}}')">Apply Color & Label to Selected Wells</button>
+        <button type="button" onclick="document.getElementById('${{uid}}').remove(); syncToStreamlit();">Remove Plate</button>
+      </div>
+      <table class="well-grid"><tr><th style="width:26px;"></th>`;
+    for (let c = 1; c <= 12; c++) html += `<th>${{c}}</th>`;
+    html += '</tr>';
+    for (const r of rows) {{
+      html += `<tr><th>${{r}}</th>`;
+      for (let c = 1; c <= 12; c++) {{
+        html += `<td class="well-cell" contenteditable="true" onclick="this.classList.toggle('well-selected'); syncToStreamlit();" oninput="syncToStreamlit();">${{r}}${{c}}</td>`;
+      }}
+      html += '</tr>';
+    }}
+    html += '</table></div><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    syncToStreamlit();
+  }}
+
+  window.applyPlateStyle = function(uid) {{
+    const box = document.getElementById(uid);
+    if (!box) return;
+    const color = document.getElementById(uid + '_color').value;
+    const lbl = document.getElementById(uid + '_lbl').value.trim();
+    box.querySelectorAll('td.well-selected').forEach(td => {{
+      td.style.backgroundColor = color;
+      if (lbl) td.textContent = lbl;
+      td.classList.remove('well-selected');
+    }});
+    syncToStreamlit();
+  }};
+
+  function checkAtMention() {{
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    if (node.nodeType !== 3) {{ atPopup.style.display = 'none'; return; }}
+    const textBefore = node.textContent.slice(0, range.startOffset);
+    const match = textBefore.match(/@([A-Za-z0-9_,-]*)$/);
+    if (!match) {{ atPopup.style.display = 'none'; return; }}
+
+    const q = match[1].toLowerCase();
+    const matches = (INIT_DATA.samples || []).filter(s => s.id.toLowerCase().includes(q));
+    if (!matches.length) {{ atPopup.style.display = 'none'; return; }}
+
+    const rect = range.getBoundingClientRect();
+    atPopup.style.left = Math.min(rect.left, window.innerWidth - 260) + 'px';
+    atPopup.style.top = (rect.bottom + 6) + 'px';
+    atPopup.innerHTML = matches.map(m =>
+      `<div class="at-item" onmousedown="insertSamplePill('${{m.id.replace(/'/g, "\\'")}}')"><b>@${{m.id}}</b><br><small style="color:#475569;">${{m.meta}}</small></div>`
+    ).join('');
+    atPopup.style.display = 'block';
+  }}
+
+  window.insertSamplePill = function(sampleId) {{
+    atPopup.style.display = 'none';
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    if (node.nodeType === 3) {{
+      const textBefore = node.textContent.slice(0, range.startOffset);
+      const atPos = textBefore.lastIndexOf('@');
+      if (atPos >= 0) {{
+        range.setStart(node, atPos);
+        range.deleteContents();
+      }}
+    }}
+    const pill = document.createElement('span');
+    pill.className = 'sample-pill';
+    pill.contentEditable = 'false';
+    pill.textContent = '@' + sampleId;
+    const space = document.createTextNode('\u00A0');
+    range.insertNode(space);
+    range.insertNode(pill);
+    range.setStartAfter(space);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    syncToStreamlit();
+  }};
+
+  function openSaveTemplateModal() {{
+    saveSelection();
+    document.getElementById('saveTplModal').style.display = 'flex';
+  }}
+
+  function confirmSaveTemplate() {{
+    const name = document.getElementById('tplNameInp').value.trim();
+    if (!name) return alert('Enter a template name.');
+    const scope = document.getElementById('tplScopeInp').value;
+    let snippetHtml = editor.innerHTML;
+    if (scope === 'selection' && savedRange && !savedRange.collapsed) {{
+      const div = document.createElement('div');
+      div.appendChild(savedRange.cloneContents());
+      snippetHtml = div.innerHTML;
+    }}
+    localTemplates[name] = {{
+      name: name,
+      html: snippetHtml,
+      saved_at: new Date().toISOString()
+    }};
+    closeModals();
+    syncToStreamlit('save_template');
+    alert('Template "' + name + '" saved!');
+  }}
+
+  function openLoadTemplateModal() {{
+    saveSelection();
+    const sel = document.getElementById('tplSelectList');
+    const keys = Object.keys(localTemplates);
+    if (!keys.length) return alert('No saved templates yet. Highlight any section and click "Save Selection as Template" first.');
+    sel.innerHTML = keys.map(k => `<option value="${{k}}">${{k}}</option>`).join('');
+    document.getElementById('loadTplModal').style.display = 'flex';
+  }}
+
+  function confirmLoadTemplate() {{
+    const key = document.getElementById('tplSelectList').value;
+    const tpl = localTemplates[key];
+    closeModals();
+    if (!tpl) return;
+    restoreSelection();
+    document.execCommand('insertHTML', false, tpl.html + '<p><br></p>');
+    syncToStreamlit();
+  }}
+
+  // Notify Streamlit iframe height & initial mount
+  window.parent.postMessage({{ isStreamlitMessage: true, type: 'streamlit:componentReady', apiVersion: 1 }}, '*');
+  window.parent.postMessage({{ isStreamlitMessage: true, type: 'streamlit:setFrameHeight', height: 830 }}, '*');
+</script>
+</body>
+</html>
+"""
+
+    comp_val = components.html(word_html, height=835, scrolling=False)
+
+    # Parse live synced HTML & templates from the MS Word document canvas
+    live_html = init_html
+    if isinstance(comp_val, str) and comp_val.startswith("{"):
+        try:
+            parsed = json.loads(comp_val)
+            if parsed.get("html"):
+                live_html = parsed["html"]
+                st.session_state[f"word_live_html_{exp_code}"] = live_html
+            if isinstance(parsed.get("templates"), dict) and parsed["templates"] != templates_dict:
+                _save_templates(parsed["templates"])
+        except Exception:
+            pass
+    elif f"word_live_html_{exp_code}" in st.session_state:
+        live_html = st.session_state[f"word_live_html_{exp_code}"]
+
+    detected_mentions = _extract_mentions_from_html(live_html, known_ids)
+    if detected_mentions:
+        st.caption("**Auto-Detected `@Sample` Tags in Document:** " + ", ".join(f"`@{s}`" for s in detected_mentions))
+
+    if st.button("Save Document to Electronic Lab Notebook", type="primary", use_container_width=True, key=f"word_save_{exp_code}"):
+        if not title_val.strip():
+            st.error("Please enter a Document Title before saving.")
+            db.close()
+            return exp_code
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stamp_str = f"Account: {current_user.get('email')} | Operator: {entered_by.strip() or operator_default} | Saved: {now_str}"
+        linked_str = ", ".join(detected_mentions)
+
+        if existing_entry:
+            existing_entry.title = title_val.strip()
+            existing_entry.linked_sample_id = linked_str or None
+            existing_entry.content_markdown = live_html
+            existing_entry.version_number = (existing_entry.version_number or 1) + 1
+            existing_entry.comments_json = {
+                "login_stamp": stamp_str,
+                "operator": entered_by.strip(),
+                "tagged_samples": detected_mentions,
             }
-            vault_ref = MultiAccountVaultRouter.sync_payload(
-                "ELN", f"{selected_project}_{exp_code.strip()}_v{new_ver}.json", eln_snapshot
-            )
-
-            if existing_obj:
-                existing_obj.title = exp_title.strip()
-                existing_obj.linked_sample_id = None if linked_sample == "None" else linked_sample
-                existing_obj.protocol_text = protocol_text
-                existing_obj.content_markdown = notes_text
-                existing_obj.results_table_json = results_records
-                existing_obj.well_plate_json = plate_meta
-                existing_obj.attachments_json = saved_attach
-                existing_obj.version_number = new_ver
-                existing_obj.gdrive_eln_file_id = vault_ref
-            else:
-                db.add(ELNEntry(
-                    project_name=selected_project,
-                    experiment_code=exp_code.strip(),
-                    title=exp_title.strip(),
-                    author_email=current_user["email"],
-                    linked_sample_id=None if linked_sample == "None" else linked_sample,
-                    protocol_text=protocol_text,
-                    content_markdown=notes_text,
-                    results_table_json=results_records,
-                    well_plate_json=plate_meta,
-                    attachments_json=saved_attach,
-                    comments_json=[],
-                    version_number=1,
-                    gdrive_eln_file_id=vault_ref,
-                ))
-
             db.add(ELNVersionLog(
-                experiment_code=exp_code.strip(),
-                version_number=new_ver,
-                edited_by=f"{current_user['name']} ({current_user['email']})",
-                change_summary=change_summary.strip() or "Updated entry",
-                protocol_snapshot=protocol_text,
-                notes_snapshot=notes_text,
+                experiment_code=exp_code,
+                version_number=existing_entry.version_number,
+                edited_by=f"{entered_by.strip()} ({current_user.get('email')})",
             ))
-            db.commit()
-            backup_after_commit()
-            log_activity(
-                current_user,
-                "UPDATE" if existing_obj else "CREATE",
-                "ELN",
-                f"{exp_code.strip()} v{new_ver}: {change_summary.strip() or 'Updated entry'}",
-            )
-            st.success(f"Saved `{exp_code}` (v{new_ver})! Synced to {vault_ref}")
-            st.rerun()
+        else:
+            db.add(ELNEntry(
+                project_name=selected_project,
+                experiment_code=exp_code,
+                title=title_val.strip(),
+                author_email=current_user["email"],
+                linked_sample_id=linked_str or None,
+                content_markdown=live_html,
+                comments_json={
+                    "login_stamp": stamp_str,
+                    "operator": entered_by.strip(),
+                    "tagged_samples": detected_mentions,
+                },
+                version_number=1,
+            ))
+            db.add(ELNVersionLog(
+                experiment_code=exp_code,
+                version_number=1,
+                edited_by=f"{entered_by.strip()} ({current_user.get('email')})",
+            ))
+            st.session_state.pop("eln_new_exp_code", None)
+
+        # Auto-link this notebook entry onto every @Sample's BioEntity lineage record
+        for sid in detected_mentions:
+            target_entity = db.query(BioEntity).filter_by(registry_id=sid).first()
+            if not target_entity:
+                target_entity = db.query(BioEntity).filter_by(registry_id=f"{sid}-RAW").first()
+            if target_entity:
+                meta = dict(target_entity.metadata_json or {})
+                prev_runs = str(meta.get("eln_runs", "")).strip()
+                run_tag = f"{exp_code} ({title_val.strip()})"
+                if run_tag not in prev_runs:
+                    meta["eln_runs"] = f"{prev_runs}; {run_tag}".strip("; ")
+                    target_entity.metadata_json = meta
+
+        db.commit()
+        backup_after_commit()
+        log_activity(current_user, "SAVE", "ELN_Word_Doc", f"Saved ELN {exp_code} ({title_val.strip()}) | Tagged: {linked_str}")
+        st.success(f"Saved `{exp_code}` ({title_val.strip()}) | Linked Samples: {linked_str or 'None'}")
+        st.rerun()
 
     db.close()
     return exp_code

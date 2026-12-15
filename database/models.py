@@ -10,7 +10,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 load_dotenv()
 
 DB_MODE = "gdrive-sqlite"
-SQLITE_PATH = os.getenv("SQLITE_PATH", "biosync_local.db")
+from storage_router.local_vault_engine import LOCAL_MASTER_DB as SQLITE_PATH, local_firewall_backup
 DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
@@ -42,11 +42,11 @@ class ClinicalIntakeRecord(Base):
     sex = Column(String(20), nullable=True)
     cohort = Column(String(50), nullable=False)
 
-    collection_datetime = Column(DateTime, nullable=False)
-    blood_volume_ml = Column(Float, nullable=False)
-    tube_type = Column(String(50), nullable=False)
-    collected_by = Column(String(120), nullable=False)
-    logged_by_email = Column(String(150), nullable=False)
+    collection_datetime = Column(DateTime, nullable=True)
+    blood_volume_ml = Column(Float, nullable=True, default=0.0)
+    tube_type = Column(String(50), nullable=True, default='Undocumented')
+    collected_by = Column(String(120), nullable=True, default='Undocumented')
+    logged_by_email = Column(String(150), nullable=True, default='local@plasmadtect.in')
 
     cold_chain_transit_mins = Column(Integer, nullable=True)
     protocol_used = Column(String(120), nullable=True)
@@ -182,33 +182,12 @@ def init_db():
 
 
 def _restore_once():
-    """Restore the SQLite file from Drive once per server process (container start).
-
-    v1 restored on every new browser session, which overwrote changes saved since the
-    last Drive backup. Restoring only at process start, and only when no local file
-    exists, prevents that silent data loss.
-    """
-    import streamlit as st
-    from storage_router.drive_db_sync import restore_db_from_drive
-
-    @st.cache_resource(show_spinner=False)
-    def _do_restore():
-        if not os.path.exists(SQLITE_PATH):
-            restore_db_from_drive(SQLITE_PATH)
-        return True
-
-    _do_restore()
+    from storage_router.local_vault_engine import reconcile_f_and_e_on_boot
+    reconcile_f_and_e_on_boot()
 
 
 def backup_after_commit():
-    """Call right after db.commit() so the Drive copy always contains the latest rows."""
-    from storage_router.drive_db_sync import backup_db_to_drive
-    ok = backup_db_to_drive(SQLITE_PATH)
-    if not ok:
-        try:
-            import streamlit as st
-            st.warning("Saved locally, but the Google Drive backup did not complete. Do not close the app; tell the administrator.")
-        except Exception:
-            pass
+    """Verifies SQLite integrity + row count and saves primary to F:\ with E:\ backup."""
+    from storage_router.local_vault_engine import local_firewall_backup
+    ok, _ = local_firewall_backup(SQLITE_PATH)
     return ok
-

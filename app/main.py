@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 import os
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -68,7 +68,7 @@ with st.sidebar:
     if os.path.exists(COMPANY_LOGO_PATH):
         st.image(COMPANY_LOGO_PATH, use_container_width=True)
     st.markdown("### AliquotOS - PlasmaDtect")
-    st.caption(f"Engine: `{DB_MODE.upper()}` | Audit Sync: OPS Drive")
+    st.caption(f"Engine: `{DB_MODE.upper()}` | Vault: F:\ Primary / E:\ Temp")
 
     st.subheader("Signed-In Session")
     st.markdown(
@@ -103,7 +103,7 @@ with st.sidebar:
         for v_name, info in _cached_vault_status().items():
             badge = "[CONNECTED]" if info["connected"] else "[LOCAL]"
             st.markdown(
-                f"**{badge} {v_name}** (`{info['email']}`)<br><small>{info['mode']}</small>",
+                f"**{badge} {v_name}** (`{info.get('email', info.get('path', 'Local'))}`)<br><small>{info['mode']}</small>",
                 unsafe_allow_html=True,
             )
 
@@ -136,7 +136,6 @@ if visitor_mode:
 else:
     MODULES = [
         "Clinical Intake & QC",
-        "Registry & Freezer Inventory",
         "Electronic Lab Notebook",
         "Molecular Biology Suite",
         "Team Calendar & Goals",
@@ -168,26 +167,7 @@ elif active_module == "Insights & AI Agents":
     render_insights_tab(current_user)
 elif active_module == "Operator Audit Log":
     st.header("AliquotOS - Operator Activity & Change Audit Log")
-    st.caption("Automatically synced to Account #3: OPS Vault (grantsplasmadtect@gmail.com)")
-    if st.session_state.get("_last_drive_sync_error"):
-        st.error(f"Google Drive Sync Status: {st.session_state['_last_drive_sync_error']}")
-    c_rec1, c_rec2 = st.columns(2)
-    if c_rec1.button("Pull Master DB from OPS Drive Now"):
-        from storage_router.drive_db_sync import restore_db_from_drive
-        from database.models import SQLITE_PATH
-        if restore_db_from_drive(SQLITE_PATH):
-            st.success("Master database restored from OPS Drive!")
-            st.rerun()
-        else:
-            st.error(st.session_state.get("_last_drive_sync_error", "Could not restore from OPS Drive."))
-    if c_rec2.button("Recover Missing Patients from CLINICAL Drive JSONs"):
-        from storage_router.drive_db_sync import recover_clinical_jsons_from_drive
-        cnt, msg = recover_clinical_jsons_from_drive()
-        if cnt > 0:
-            st.success(msg)
-            st.rerun()
-        else:
-            st.info(msg)
+    st.caption("Local-First Storage: F:\\AliquotOS_Vault (Primary) + E:\\AliquotOS_Temp_Vault (Fallback)")
     if st.button("Record Manual Bench Checkpoint Note"):
         log_activity(
             current_user,
