@@ -9,10 +9,25 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
 
-DB_MODE = "gdrive-sqlite"
 from storage_router.local_vault_engine import LOCAL_MASTER_DB as SQLITE_PATH, local_firewall_backup
-DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+from sync_cloud_to_f import resolve_cloud_db_url
+
+_CLOUD_URL = resolve_cloud_db_url()
+if _CLOUD_URL.startswith("postgresql://"):
+    try:
+        engine = create_engine(_CLOUD_URL, pool_pre_ping=True, connect_args={"connect_timeout": 6})
+        with engine.connect() as _test_conn:
+            pass
+        DATABASE_URL = _CLOUD_URL
+        DB_MODE = "cloud-postgres-with-f-vault-mirror"
+    except Exception:
+        DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
+        DB_MODE = "local-sqlite-offline-fallback"
+        engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    DATABASE_URL = f"sqlite:///{SQLITE_PATH}"
+    DB_MODE = "local-sqlite-vault"
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 from storage_router.vault_protection import install_deletion_guard
@@ -179,6 +194,9 @@ def default_20_slot_grid():
 def init_db():
     _restore_once()
     Base.metadata.create_all(bind=engine)
+    if DB_MODE == "cloud-postgres-with-f-vault-mirror":
+        from sync_cloud_to_f import mirror_cloud_to_local_vault
+        mirror_cloud_to_local_vault(DATABASE_URL)
 
 
 def _restore_once():
@@ -187,7 +205,11 @@ def _restore_once():
 
 
 def backup_after_commit():
-    """Verifies SQLite integrity + row count and saves primary to F:\ with E:\ backup."""
+    """Mirrors Cloud PostgreSQL to F:\\ (if active) and verifies SQLite integrity + E:\\ backup."""
+    if DB_MODE == "cloud-postgres-with-f-vault-mirror":
+        from sync_cloud_to_f import mirror_cloud_to_local_vault
+        ok, _ = mirror_cloud_to_local_vault(DATABASE_URL)
+        return ok
     from storage_router.local_vault_engine import local_firewall_backup
     ok, _ = local_firewall_backup(SQLITE_PATH)
     return ok
