@@ -47,8 +47,8 @@ ALL_TRACKED_TABLES = (
 
 
 def _detect_drive_letter_mismatch() -> str | None:
-    """Checks if F:\\ is missing and hints if the external drive mounted under another letter (e.g. G:\\ or D:\\)."""
-    if os.path.exists("F:\\"):
+    """Checks if F:\\ is missing on Windows and hints if the external drive mounted under another letter."""
+    if os.name != "nt" or os.path.exists("F:\\"):
         return None
     found_elsewhere = []
     for letter in ("D", "G", "H", "I", "J"):
@@ -64,9 +64,12 @@ def _detect_drive_letter_mismatch() -> str | None:
 
 
 def get_attachment_dir(category: str = "clinical") -> str:
-    """Always stores images/PDFs on F:\\ first; falls back to E:\\ only if F:\\ is absent (never C:\\)."""
+    """Stores images/PDFs on F:\\ first (Windows), E:\\ fallback, or .cloud_vault on Linux."""
     sub = "clinical" if category.lower() == "clinical" else "eln"
-    base = F_ROOT if os.path.exists("F:\\") else E_ROOT
+    if os.name != "nt":
+        base = ACTIVE_VAULT_ROOT
+    else:
+        base = F_ROOT if os.path.exists("F:\\") else E_ROOT
     target = os.path.join(base, "attachments", sub)
     os.makedirs(target, exist_ok=True)
     return target
