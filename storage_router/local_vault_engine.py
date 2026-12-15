@@ -11,8 +11,10 @@ import streamlit as st
 F_ROOT = r"F:\AliquotOS_Vault"
 E_ROOT = r"E:\AliquotOS_Temp_Vault"
 
-F_AVAILABLE = os.path.exists("F:\\")
-if F_AVAILABLE:
+F_AVAILABLE = os.name == "nt" and os.path.exists("F:\\")
+if os.name != "nt":
+    ACTIVE_VAULT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".cloud_vault"))
+elif F_AVAILABLE:
     ACTIVE_VAULT_ROOT = F_ROOT
 elif os.path.exists("E:\\"):
     ACTIVE_VAULT_ROOT = E_ROOT
@@ -20,7 +22,14 @@ else:
     raise RuntimeError("CRITICAL STORAGE ERROR: Neither F:\\ nor E:\\ is available. Refusing to write to C:\\ drive.")
 
 for _root in ([F_ROOT, E_ROOT] if (F_AVAILABLE and os.path.exists("E:\\")) else [ACTIVE_VAULT_ROOT]):
-    for _sub in ("", "backups", "attachments\\clinical", "attachments\\eln", "journals", "temp"):
+    for _sub in (
+        "",
+        "backups",
+        os.path.join("attachments", "clinical"),
+        os.path.join("attachments", "eln"),
+        "journals",
+        "temp",
+    ):
         os.makedirs(os.path.join(_root, _sub) if _sub else _root, exist_ok=True)
 
 LOCAL_MASTER_DB = os.path.join(ACTIVE_VAULT_ROOT, "aliquotos_master.db")
