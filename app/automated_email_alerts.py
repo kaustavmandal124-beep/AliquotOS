@@ -1,7 +1,7 @@
 ﻿import json
 import os
 import smtplib
-from datetime import datetime, date
+from datetime import date
 from email.message import EmailMessage
 
 DEFAULT_SENDER = "grantsplasmadtect@gmail.com"
@@ -112,9 +112,7 @@ def run_automated_email_checks(force_weekly: bool = False) -> list[str]:
     ctdna_sent = log_data.setdefault("ctdna_window_sent", {})
     actions = []
 
-    # -------------------------------------------------------------------------
     # 1. BCT BLOOD COLLECTION -> DAY 3 OR DAY 4 PLASMA ISOLATION ALERT
-    # -------------------------------------------------------------------------
     bct_due_by_date: dict[str, list[str]] = {}
     for r in records:
         if not r.collection_datetime:
@@ -151,9 +149,7 @@ def run_automated_email_checks(force_weekly: bool = False) -> list[str]:
                 bct_sent[sid] = today.isoformat()
             actions.append(f"BCT Day 3-4 Isolation Alert ({col_key}): {msg}")
 
-    # -------------------------------------------------------------------------
     # 2. WEEKLY DIGEST -> MISSING BASIC DATA OR PARAMETERS
-    # -------------------------------------------------------------------------
     last_wk = log_data.get("last_weekly_digest", "")
     days_since_wk = 999
     if last_wk:
@@ -184,9 +180,7 @@ def run_automated_email_checks(force_weekly: bool = False) -> list[str]:
                 log_data["last_weekly_digest"] = today.isoformat()
                 actions.append(f"Weekly Missing-Data Digest: {msg}")
 
-    # -------------------------------------------------------------------------
     # 3. PLASMA ISOLATION DATE -> DAY 1 TO DAY 30 ctDNA EXTRACTION WINDOW
-    # -------------------------------------------------------------------------
     ctdna_milestones = (1, 15, 25, 30)
     ctdna_lines = []
     newly_marked = []
