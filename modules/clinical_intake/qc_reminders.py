@@ -61,3 +61,26 @@ def render_qc_reminders(current_user: dict):
                 else:
                     st.warning(f"Reminder #{rec.reminder_count} logged in DB. ({msg})")
     db.close()
+
+
+    st.divider()
+    st.markdown("#### Automated Email Scheduler (`grantsplasmadtect@gmail.com` -> 6 Team Recipients)")
+    st.caption(
+        "Active triggers: (1) Day 3?4 post-BCT collection plasma isolation alert | "
+        "(2) Weekly missing baseline data digest | (3) Day 1?30 post-plasma isolation ctDNA extraction window."
+    )
+    c_em1, c_em2 = st.columns(2)
+    if c_em1.button("Run Due Automated Email Checks Now", key="btn_run_auto_emails"):
+        from app.automated_email_alerts import run_automated_email_checks
+        res = run_automated_email_checks(force_weekly=False)
+        if res:
+            st.success("Dispatched: " + " | ".join(res))
+        else:
+            st.info("All due Day 3?4 BCT, Weekly Digest, and 30-Day ctDNA emails are already up to date for today.")
+    if c_em2.button("Force Send Weekly Missing-Data Digest Now", key="btn_force_weekly_email"):
+        from app.automated_email_alerts import run_automated_email_checks
+        res = run_automated_email_checks(force_weekly=True)
+        if res:
+            st.success("Dispatched: " + " | ".join(res))
+        else:
+            st.warning("No incomplete records found or SMTP App Password needs verification.")

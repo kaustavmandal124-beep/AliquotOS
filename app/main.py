@@ -62,6 +62,11 @@ if not st.session_state.get("login_logged"):
         sync_drive=True,
     )
     st.session_state["login_logged"] = True
+    try:
+        from app.automated_email_alerts import run_automated_email_checks
+        run_automated_email_checks(force_weekly=False)
+    except Exception:
+        pass
 
 # 2. AUTHENTICATED SIDEBAR
 with st.sidebar:

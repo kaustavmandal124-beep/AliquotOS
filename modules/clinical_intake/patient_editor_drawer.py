@@ -611,7 +611,46 @@ def render_patient_excel_and_drawer(current_user: dict):
                 chk_biopsy = c_b4.checkbox("Biopsy", value=bool(rec.chk_biopsy), key=f"upd_biopsy_{rec.patient_anon_id}")
                 chk_consent = c_b5.checkbox("Consent", value=bool((base.get("Consent") or {}).get("checked", False)), key=f"upd_consent_{rec.patient_anon_id}")
 
+                st.markdown("**Plasma Isolated?**")
+                had_iso = bool(base.get("plasma_isolation_completed")) or bool(rec.first_spin_datetime)
+                upd_iso_done = st.checkbox(
+                    "Yes ? Plasma Isolated (Tick to enter/update Isolation Date & Spin Times)",
+                    value=had_iso,
+                    key=f"upd_iso_chk_{rec.patient_anon_id}",
+                )
+                if upd_iso_done:
+                    from datetime import date as _d_cls, time as _t_cls
+                    def_iso_d = rec.first_spin_datetime.date() if rec.first_spin_datetime else _d_cls.today()
+                    def_s1_t = rec.first_spin_datetime.time() if rec.first_spin_datetime else _t_cls(10, 0)
+                    def_s2_t = rec.second_spin_datetime.time() if rec.second_spin_datetime else _t_cls(10, 20)
+                    def_frz_t = rec.cold_storage_datetime.time() if rec.cold_storage_datetime else _t_cls(10, 30)
+                    iso_c1, iso_c2, iso_c3, iso_c4 = st.columns(4)
+                    upd_iso_date = iso_c1.date_input("Plasma Isolation Date", value=def_iso_d, key=f"upd_iso_d_{rec.patient_anon_id}")
+                    upd_s1_time = iso_c2.time_input("1st Spin Time (1600g)", value=def_s1_t, key=f"upd_s1_t_{rec.patient_anon_id}")
+                    upd_s2_time = iso_c3.time_input("2nd Spin Time (12000rpm)", value=def_s2_t, key=f"upd_s2_t_{rec.patient_anon_id}")
+                    upd_frz_time = iso_c4.time_input("Freezer Shift Time (Post-2nd Spin)", value=def_frz_t, key=f"upd_frz_t_{rec.patient_anon_id}")
+
                 if st.button("Save Updated Parameters", key=f"btn_upd_params_{rec.patient_anon_id}", type="primary"):
+                    if upd_iso_done:
+                        dt_s1 = datetime.combine(upd_iso_date, upd_s1_time)
+                        dt_s2 = datetime.combine(upd_iso_date, upd_s2_time)
+                        dt_frz = datetime.combine(upd_iso_date, upd_frz_time)
+                        rec.first_spin_datetime = dt_s1
+                        rec.second_spin_datetime = dt_s2
+                        rec.cold_storage_datetime = dt_frz
+                        rec.cold_chain_transit_mins = int(round((dt_frz - dt_s2).total_seconds() / 60.0))
+                        base["plasma_isolation_completed"] = True
+                        base["plasma_isolation_date"] = str(upd_iso_date)
+                        base["timestamps_undocumented"] = False
+                        if rec.collection_datetime:
+                            p_mins = int(round((dt_s1 - rec.collection_datetime).total_seconds() / 60.0))
+                            base["timeline1_pre_spin_mins"] = p_mins
+                            base["timeline1_pre_spin_days"] = round(p_mins / 1440.0, 2)
+                        base["timeline2_post_spin2_to_freezer_mins"] = rec.cold_chain_transit_mins
+                        base["spin1_to_spin2_mins"] = int(round((dt_s2 - dt_s1).total_seconds() / 60.0))
+                    else:
+                        base["plasma_isolation_completed"] = False
+                        base["plasma_isolation_date"] = ""
                     rec.cohort = new_cohort
                     rec.age = int(new_age) if int(new_age) > 0 else None
                     rec.freezer_location = new_frz.strip()
@@ -634,9 +673,47 @@ def render_patient_excel_and_drawer(current_user: dict):
                     grid["_baseline_lab_values"] = base
                     rec.aliquot_grid = grid
 
+                    from modules.clinical_intake.intake_form import evaluate_qc_deficiencies
+                    q_status, m_list = evaluate_qc_deficiencies(
+                        {
+                            "patient_anon_id": rec.patient_anon_id or "",
+                            "patient_name": "ENCRYPTED",
+                            "cohort": rec.cohort or "",
+                            "age": rec.age,
+                            "sex": rec.sex,
+                            "blood_volume_ml": rec.blood_volume_ml,
+                            "tube_type": rec.tube_type or "",
+                            "collected_by": rec.collected_by or "",
+                            "protocol_used": rec.protocol_used or "",
+                            "freezer_location": rec.freezer_location or "",
+                            "cold_chain_transit_mins": rec.cold_chain_transit_mins,
+                            "chk_cbc": rec.chk_cbc,
+                            "chk_lft": rec.chk_lft,
+                            "chk_hiv": rec.chk_hiv,
+                            "chk_hcv": rec.chk_hcv,
+                            "chk_hbv": rec.chk_hbv,
+                            "chk_cea": rec.chk_cea,
+                            "chk_ca19_9": rec.chk_ca19_9,
+                            "chk_biopsy": rec.chk_biopsy,
+                            "exclusion_triggered": rec.exclusion_triggered,
+                        },
+                        {
+                            "storage_duration_days": base.get("storage_duration_days", 365),
+                            "timestamps_undocumented": bool(base.get("timestamps_undocumented", False)),
+                            "plasma_isolation_completed": bool(base.get("plasma_isolation_completed", False)),
+                            "pre_spin_mins": base.get("timeline1_pre_spin_mins"),
+                            "spin1_to_spin2_mins": base.get("spin1_to_spin2_mins", 0),
+                            "chk_consent": chk_consent,
+                            "chk_endoscopy": bool((base.get("Colonoscopy_Endoscopy") or {}).get("checked", False)),
+                            "chk_therapy_negative": bool(base.get("therapy_negative", True)),
+                        },
+                    )
+                    rec.qc_status = q_status
+                    rec.missing_fields_summary = "; ".join(m_list) if m_list else "All Baseline Criteria Verified"
+
                     db.commit()
                     backup_after_commit()
-                    log_activity(current_user, "UPDATE", "Clinical_Intake", f"Updated parameters for {rec.patient_anon_id}")
+                    log_activity(current_user, "UPDATE", "Clinical_Intake", f"Updated parameters for {rec.patient_anon_id} (QC: {q_status})")
                     st.success(f"Updated parameters for {rec.patient_anon_id}!")
                     st.rerun()
 

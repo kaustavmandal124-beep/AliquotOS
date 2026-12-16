@@ -37,14 +37,16 @@ def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str
         missing.append("Missing Phlebotomist / Collector Name")
     if not (record_data.get("protocol_used") or "").strip():
         missing.append("Missing Processing Protocol")
-    if not record_data.get("freezer_location", "").strip():
-        missing.append("Missing Freezer Unit / Rack / Box Location")
-    if not extra_checks.get("storage_duration_days") or extra_checks.get("storage_duration_days", 0) <= 0:
-        missing.append("Missing Planned Freezer Storage Duration")
-
     if extra_checks.get("timestamps_undocumented"):
         missing.append("Collection & Spin Timestamps Undocumented at Intake (Update Later)")
+    elif not extra_checks.get("plasma_isolation_completed", True):
+        missing.append("Plasma Isolation Pending (Whole-Blood BCT Hold ? Tick 'Plasma Isolated?' When Spun)")
     else:
+        if not record_data.get("freezer_location", "").strip():
+            missing.append("Missing Freezer Unit / Rack / Box Location")
+        if not extra_checks.get("storage_duration_days") or extra_checks.get("storage_duration_days", 0) <= 0:
+            missing.append("Missing Planned Freezer Storage Duration")
+
         pre_spin_mins = extra_checks.get("pre_spin_mins")
         if pre_spin_mins is None or pre_spin_mins < 0:
             missing.append("Invalid Timeline 1 Timestamps (1st Spin before Collection)")
@@ -195,19 +197,22 @@ def render_intake_form(current_user: dict):
     col_time = c8.time_input("Collection Time", value=time(9, 0), disabled=timestamps_undocumented, key="intake_col_time")
 
     st.subheader("B. 2-Timeline Processing: Whole-Blood Window & Post-2nd-Spin Freezer Cold-Chain")
+    st.markdown("**Plasma Isolated?**")
+    plasma_isolated = st.checkbox(
+        "Yes ? Plasma Isolated (Tick to enter Plasma Isolation Date, Spin Times & Freezer Storage; leave unticked for whole-blood BCT hold)",
+        value=False,
+        disabled=timestamps_undocumented,
+        key="intake_plasma_isolated_chk",
+    )
+
     p0, p1, p2, p3 = st.columns(4)
     tube_type = p0.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST", "Undocumented"], key="intake_tube_type")
     blood_vol = p1.number_input("Blood Volume (mL, 0 = Undocumented)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
     collected_by = p2.text_input("Blood Taken By (Leave blank if undocumented)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
     protocol_used = p3.text_input("Processing Protocol", value="SOP-PLASMA-2SPIN-v1", key="intake_protocol")
 
-    s1, s2, s3, s4 = st.columns(4)
-    isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, disabled=timestamps_undocumented, key="intake_iso_date")
-    spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), disabled=timestamps_undocumented, key="intake_spin1_time")
-    spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), disabled=timestamps_undocumented, key="intake_spin2_time")
-    storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), disabled=timestamps_undocumented, key="intake_storage_time")
-
     if timestamps_undocumented:
+        isolation_date = None
         dt_collection = None
         dt_spin1 = None
         dt_spin2 = None
@@ -216,8 +221,40 @@ def render_intake_form(current_user: dict):
         pre_spin_days = 0.0
         spin1_to_spin2_mins = 0
         post_spin2_cold_chain_mins = None
-        st.info("Timestamps marked **Undocumented at Intake** — this sample will save cleanly and appear in **Missing Criteria & Reminders** until updated.")
+        freezer_temp = "Undocumented"
+        freezer_box = ""
+        storage_duration_days = 365
+        base_storage_dt = datetime.now()
+        storage_until_dt = base_storage_dt + timedelta(days=365)
+        full_freezer_loc = ""
+        st.info("Timestamps marked **Undocumented at Intake** ? this sample will save cleanly and appear in **Missing Criteria & Reminders** until updated.")
+    elif not plasma_isolated:
+        isolation_date = None
+        dt_collection = datetime.combine(col_date, col_time)
+        dt_spin1 = None
+        dt_spin2 = None
+        dt_storage = None
+        pre_spin_mins = None
+        pre_spin_days = 0.0
+        spin1_to_spin2_mins = 0
+        post_spin2_cold_chain_mins = None
+        freezer_temp = "Undocumented"
+        freezer_box = ""
+        storage_duration_days = 365
+        base_storage_dt = dt_collection
+        storage_until_dt = base_storage_dt + timedelta(days=365)
+        full_freezer_loc = ""
+        st.info(
+            f"Whole-blood hold active (Collected **{dt_collection.strftime('%d-%b-%Y %H:%M')}**). "
+            "Plasma isolation & freezer fields stay hidden until you tick **Plasma Isolated?** in Patient Master Sheet when spun down (Day 3?4 automated email alert scheduled)."
+        )
     else:
+        s1, s2, s3, s4 = st.columns(4)
+        isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key="intake_iso_date")
+        spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key="intake_spin1_time")
+        spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key="intake_spin2_time")
+        storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), key="intake_storage_time")
+
         dt_collection = datetime.combine(col_date, col_time)
         dt_spin1 = datetime.combine(isolation_date, spin1_time)
         dt_spin2 = datetime.combine(isolation_date, spin2_time)
@@ -246,15 +283,15 @@ def render_intake_form(current_user: dict):
         m3.metric("Timeline 2: 2nd Spin -> Freezer", f"{post_spin2_cold_chain_mins} mins", delta="Cold-chain starts after 2nd spin")
         m4.metric("Freezer Cold-Chain Start", dt_storage.strftime("%d-%b %H:%M"))
 
-    f1, f2, f3, f4 = st.columns(4)
-    freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer", "Undocumented"], key="intake_freezer_temp")
-    freezer_box = f2.text_input("Freezer / Rack / Box ID (Blank if undocumented)", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
-    storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key="intake_storage_days")
-    base_storage_dt = dt_storage or datetime.now()
-    storage_until_dt = base_storage_dt + timedelta(days=int(storage_duration_days))
-    f4.text_input("Stored From -> Until (Auto)", value=f"{base_storage_dt.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
+        f1, f2, f3, f4 = st.columns(4)
+        freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer", "Undocumented"], key="intake_freezer_temp")
+        freezer_box = f2.text_input("Freezer / Rack / Box ID (Blank if undocumented)", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
+        storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key="intake_storage_days")
+        base_storage_dt = dt_storage or datetime.now()
+        storage_until_dt = base_storage_dt + timedelta(days=int(storage_duration_days))
+        f4.text_input("Stored From -> Until (Auto)", value=f"{base_storage_dt.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
 
-    full_freezer_loc = f"{freezer_temp} | {freezer_box.strip()}" if (freezer_box.strip() and freezer_temp != "Undocumented") else ""
+        full_freezer_loc = f"{freezer_temp} | {freezer_box.strip()}" if (freezer_box.strip() and freezer_temp != "Undocumented") else ""
 
     st.subheader("C. Baseline Inclusion / Exclusion Criteria (Tick Only Documented Items)")
     r1_1, r1_2, r1_3, r1_4 = st.columns(4)
@@ -295,7 +332,8 @@ def render_intake_form(current_user: dict):
     grid_data = default_20_slot_grid()
     baseline_details = {
         "timestamps_undocumented": timestamps_undocumented,
-        "plasma_isolation_date": "" if timestamps_undocumented else str(isolation_date),
+        "plasma_isolation_completed": bool(plasma_isolated and not timestamps_undocumented),
+        "plasma_isolation_date": str(isolation_date) if (plasma_isolated and not timestamps_undocumented and isolation_date) else "",
         "timeline1_pre_spin_mins": pre_spin_mins,
         "timeline1_pre_spin_days": pre_spin_days,
         "timeline2_post_spin2_to_freezer_mins": post_spin2_cold_chain_mins,
@@ -359,6 +397,7 @@ def render_intake_form(current_user: dict):
         }
         extra = {
             "timestamps_undocumented": timestamps_undocumented,
+            "plasma_isolation_completed": bool(plasma_isolated and not timestamps_undocumented),
             "chk_consent": chk_consent,
             "chk_endoscopy": chk_endoscopy,
             "chk_therapy_negative": chk_therapy_negative,
@@ -407,7 +446,7 @@ def render_intake_form(current_user: dict):
                         "cohort": cohort,
                         "freezer_location": full_freezer_loc,
                         "storage_until": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
-                        "notes": "Timestamps Undocumented at Intake" if timestamps_undocumented else f"T1 Pre-Spin: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin to Freezer: {post_spin2_cold_chain_mins}m",
+                        "notes": "Timestamps Undocumented at Intake" if timestamps_undocumented else ("Whole-Blood BCT Hold ? Plasma Isolation Pending" if not plasma_isolated else f"T1 Pre-Spin: {pre_spin_days}d ({pre_spin_mins}m) | T2 Post-2nd-Spin to Freezer: {post_spin2_cold_chain_mins}m"),
                     },
                 ))
 
