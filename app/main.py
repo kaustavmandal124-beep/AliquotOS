@@ -100,6 +100,7 @@ with st.sidebar:
     st.divider()
     if not visitor_mode:
         import io, zipfile
+        from datetime import datetime
         from storage_router.local_vault_engine import ACTIVE_VAULT_ROOT, LOCAL_MASTER_DB
 
         def _build_vault_zip() -> bytes:
