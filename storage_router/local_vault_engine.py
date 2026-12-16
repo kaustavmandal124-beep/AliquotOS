@@ -105,9 +105,15 @@ def inspect_local_sqlite(db_path: str) -> tuple[bool, dict[str, int], str]:
 
 
 def reconcile_f_and_e_on_boot():
-    """Ensures F:\\ is primary; if E:\\ temporary storage collected newer rows while F:\\ was unplugged,
-    promotes the larger valid DB onto F:\\ without ever losing rows.
+    """On every app startup/restart:
+    1. Reads F:\\AliquotOS_Vault\\aliquotos_master.db first and verifies integrity.
+    2. Checks E:\\ and F:\\ backups so if an update/restart ever left fewer patient rows,
+       the richest intact vault is automatically restored onto F:\\ without deleting data.
+    3. Saves a pre-boot safety snapshot onto F:\\AliquotOS_Vault\\backups\\.
     """
+    if os.name != "nt":
+        return
+
     mismatch_msg = _detect_drive_letter_mismatch()
     if mismatch_msg:
         try:
@@ -120,13 +126,44 @@ def reconcile_f_and_e_on_boot():
     e_db = os.path.join(E_ROOT, "aliquotos_master.db")
     f_ok, f_counts, _ = inspect_local_sqlite(f_db)
     e_ok, e_counts, _ = inspect_local_sqlite(e_db)
+    f_patients = f_counts.get("clinical_intake_records", 0) if f_ok else -1
     f_rows = sum(f_counts.values()) if f_ok else -1
+    e_patients = e_counts.get("clinical_intake_records", 0) if e_ok else -1
     e_rows = sum(e_counts.values()) if e_ok else -1
 
-    if e_ok and e_rows > f_rows:
+    # Check if E:\ collected more patient records or total rows while F:\ was unplugged
+    if e_ok and (e_patients > f_patients or (e_patients == f_patients and e_rows > f_rows)):
+        os.makedirs(F_ROOT, exist_ok=True)
         shutil.copy2(e_db, f_db)
-    elif f_ok and f_rows > e_rows and os.path.exists("E:\\"):
-        shutil.copy2(f_db, e_db)
+        f_ok, f_counts, _ = inspect_local_sqlite(f_db)
+        f_patients = f_counts.get("clinical_intake_records", 0) if f_ok else -1
+        f_rows = sum(f_counts.values()) if f_ok else -1
+
+    # Also check rolling backups on F:\ in case master DB was ever reset
+    f_bkp_dir = os.path.join(F_ROOT, "backups")
+    if os.path.exists(f_bkp_dir):
+        for fn in sorted(os.listdir(f_bkp_dir), reverse=True)[:10]:
+            if not fn.endswith(".db"):
+                continue
+            cand = os.path.join(f_bkp_dir, fn)
+            b_ok, b_counts, _ = inspect_local_sqlite(cand)
+            if b_ok:
+                b_pat = b_counts.get("clinical_intake_records", 0)
+                b_tot = sum(b_counts.values())
+                if b_pat > f_patients or (b_pat == f_patients and b_tot > f_rows):
+                    shutil.copy2(cand, f_db)
+                    f_ok, f_counts, _ = inspect_local_sqlite(f_db)
+                    f_patients = f_counts.get("clinical_intake_records", 0)
+                    f_rows = sum(f_counts.values())
+                    break
+
+    # Save an immutable pre-boot snapshot on F:\ and mirror to E:    if f_ok and f_rows > 0:
+        os.makedirs(f_bkp_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        shutil.copy2(f_db, os.path.join(f_bkp_dir, f"preboot_F_{ts}.db"))
+        if os.path.exists("E:\\"):
+            os.makedirs(E_ROOT, exist_ok=True)
+            shutil.copy2(f_db, e_db)
 
 
 def _get_highest_backup_rows() -> int:
