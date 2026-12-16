@@ -586,41 +586,102 @@ def render_patient_excel_and_drawer(current_user: dict):
                         st.success(f"Added {clean_did} under parent {parent_sel}!")
                         st.rerun()
 
-            with st.expander("Update Undocumented / Missing Clinical & Lab Parameters", expanded=False):
-                u1, u2, u3 = st.columns(3)
+            with st.expander("Edit All Patient Details, Collection & Spin Timestamps, Freezer & Lab Parameters", expanded=True):
+                from datetime import date as _d_cls, time as _t_cls
+                from app.pii_crypto import decrypt_pii, encrypt_pii
+
+                st.markdown("**1. Identity, Cohort & Whole-Blood Collection Timestamps**")
+                id1, id2, id3 = st.columns(3)
+                new_anon_id = id1.text_input(
+                    "Sample ID",
+                    value=rec.patient_anon_id or "",
+                    key=f"upd_anon_{rec.patient_anon_id}",
+                )
+                dec_name = decrypt_pii(rec.patient_name) if rec.patient_name else ""
+                new_patient_name = id2.text_input(
+                    "Patient Full Name",
+                    value=dec_name,
+                    key=f"upd_pname_{rec.patient_anon_id}",
+                )
                 cohort_opts = ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control", "Pending / Undocumented Classification"]
-                new_cohort = u1.selectbox(
+                new_cohort = id3.selectbox(
                     "Cohort",
                     cohort_opts,
                     index=cohort_opts.index(rec.cohort) if rec.cohort in cohort_opts else 0,
                     key=f"upd_cohort_{rec.patient_anon_id}",
                 )
-                new_age = u2.number_input("Age (0 = Undocumented)", min_value=0, max_value=120, value=int(rec.age or 0), key=f"upd_age_{rec.patient_anon_id}")
-                new_frz = u3.text_input("Freezer / Rack / Box", value=rec.freezer_location or "", key=f"upd_frz_{rec.patient_anon_id}")
 
-                l1, l2, l3, l4 = st.columns(4)
-                val_cbc = l1.text_input("CBC", value=(base.get("CBC") or {}).get("value", ""), key=f"upd_cbc_{rec.patient_anon_id}")
-                val_lft = l2.text_input("LFT", value=(base.get("LFT") or {}).get("value", ""), key=f"upd_lft_{rec.patient_anon_id}")
-                val_cea = l3.text_input("CEA (ng/mL)", value=(base.get("CEA") or {}).get("value", ""), key=f"upd_cea_{rec.patient_anon_id}")
-                val_ca199 = l4.text_input("CA 19-9 (U/mL)", value=(base.get("CA 19-9") or {}).get("value", ""), key=f"upd_ca199_{rec.patient_anon_id}")
+                id4, id5, id6, id7 = st.columns(4)
+                new_age = id4.number_input(
+                    "Age (0 = Undocumented)",
+                    min_value=0,
+                    max_value=120,
+                    value=int(rec.age or 0),
+                    key=f"upd_age_{rec.patient_anon_id}",
+                )
+                sex_opts = ["Male", "Female", "Other", "Undocumented"]
+                new_sex = id5.selectbox(
+                    "Sex",
+                    sex_opts,
+                    index=sex_opts.index(rec.sex) if rec.sex in sex_opts else 3,
+                    key=f"upd_sex_{rec.patient_anon_id}",
+                )
+                col_undoc = id6.checkbox(
+                    "Collection Time Undocumented",
+                    value=(rec.collection_datetime is None),
+                    key=f"upd_col_undoc_{rec.patient_anon_id}",
+                )
+                def_col_d = rec.collection_datetime.date() if rec.collection_datetime else _d_cls.today()
+                def_col_t = rec.collection_datetime.time() if rec.collection_datetime else _t_cls(9, 0)
+                new_col_date = id7.date_input(
+                    "Collection Date",
+                    value=def_col_d,
+                    disabled=col_undoc,
+                    key=f"upd_col_d_{rec.patient_anon_id}",
+                )
 
-                c_b1, c_b2, c_b3, c_b4, c_b5 = st.columns(5)
-                chk_hiv = c_b1.checkbox("HIV", value=bool(rec.chk_hiv), key=f"upd_hiv_{rec.patient_anon_id}")
-                chk_hcv = c_b2.checkbox("HCV", value=bool(rec.chk_hcv), key=f"upd_hcv_{rec.patient_anon_id}")
-                chk_hbv = c_b3.checkbox("HBV", value=bool(rec.chk_hbv), key=f"upd_hbv_{rec.patient_anon_id}")
-                chk_biopsy = c_b4.checkbox("Biopsy", value=bool(rec.chk_biopsy), key=f"upd_biopsy_{rec.patient_anon_id}")
-                chk_consent = c_b5.checkbox("Consent", value=bool((base.get("Consent") or {}).get("checked", False)), key=f"upd_consent_{rec.patient_anon_id}")
+                wb1, wb2, wb3, wb4, wb5 = st.columns(5)
+                new_col_time = wb1.time_input(
+                    "Collection Time",
+                    value=def_col_t,
+                    disabled=col_undoc,
+                    key=f"upd_col_t_{rec.patient_anon_id}",
+                )
+                tube_opts = ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST", "Undocumented"]
+                new_tube = wb2.selectbox(
+                    "Tube Type",
+                    tube_opts,
+                    index=tube_opts.index(rec.tube_type) if rec.tube_type in tube_opts else 0,
+                    key=f"upd_tube_{rec.patient_anon_id}",
+                )
+                new_bvol = wb3.number_input(
+                    "Blood Vol (mL)",
+                    min_value=0.0,
+                    max_value=50.0,
+                    value=float(rec.blood_volume_ml or 0.0),
+                    step=0.5,
+                    key=f"upd_bvol_{rec.patient_anon_id}",
+                )
+                new_col_by = wb4.text_input(
+                    "Blood Taken By",
+                    value="" if (rec.collected_by or "") == "Undocumented" else (rec.collected_by or ""),
+                    key=f"upd_colby_{rec.patient_anon_id}",
+                )
+                new_proto = wb5.text_input(
+                    "Protocol",
+                    value=rec.protocol_used or "SOP-PLASMA-2SPIN-v1",
+                    key=f"upd_proto_{rec.patient_anon_id}",
+                )
 
-                st.markdown("**Plasma Isolated?**")
+                st.markdown("**2. Plasma Isolation Date, Spin Timings & Freezer Storage**")
                 had_iso = bool(base.get("plasma_isolation_completed")) or bool(rec.first_spin_datetime)
                 upd_iso_done = st.checkbox(
-                    "Yes ? Plasma Isolated (Tick to enter/update Isolation Date & Spin Times)",
+                    "Yes ? Plasma Isolated (Tick to enter/edit Isolation Date, 1st/2nd Spin & Freezer Shift Times)",
                     value=had_iso,
                     key=f"upd_iso_chk_{rec.patient_anon_id}",
                 )
                 if upd_iso_done:
-                    from datetime import date as _d_cls, time as _t_cls
-                    def_iso_d = rec.first_spin_datetime.date() if rec.first_spin_datetime else _d_cls.today()
+                    def_iso_d = rec.first_spin_datetime.date() if rec.first_spin_datetime else def_col_d
                     def_s1_t = rec.first_spin_datetime.time() if rec.first_spin_datetime else _t_cls(10, 0)
                     def_s2_t = rec.second_spin_datetime.time() if rec.second_spin_datetime else _t_cls(10, 20)
                     def_frz_t = rec.cold_storage_datetime.time() if rec.cold_storage_datetime else _t_cls(10, 30)
@@ -630,92 +691,207 @@ def render_patient_excel_and_drawer(current_user: dict):
                     upd_s2_time = iso_c3.time_input("2nd Spin Time (12000rpm)", value=def_s2_t, key=f"upd_s2_t_{rec.patient_anon_id}")
                     upd_frz_time = iso_c4.time_input("Freezer Shift Time (Post-2nd Spin)", value=def_frz_t, key=f"upd_frz_t_{rec.patient_anon_id}")
 
-                if st.button("Save Updated Parameters", key=f"btn_upd_params_{rec.patient_anon_id}", type="primary"):
-                    if upd_iso_done:
-                        dt_s1 = datetime.combine(upd_iso_date, upd_s1_time)
-                        dt_s2 = datetime.combine(upd_iso_date, upd_s2_time)
-                        dt_frz = datetime.combine(upd_iso_date, upd_frz_time)
-                        rec.first_spin_datetime = dt_s1
-                        rec.second_spin_datetime = dt_s2
-                        rec.cold_storage_datetime = dt_frz
-                        rec.cold_chain_transit_mins = int(round((dt_frz - dt_s2).total_seconds() / 60.0))
-                        base["plasma_isolation_completed"] = True
-                        base["plasma_isolation_date"] = str(upd_iso_date)
-                        base["timestamps_undocumented"] = False
-                        if rec.collection_datetime:
-                            p_mins = int(round((dt_s1 - rec.collection_datetime).total_seconds() / 60.0))
-                            base["timeline1_pre_spin_mins"] = p_mins
-                            base["timeline1_pre_spin_days"] = round(p_mins / 1440.0, 2)
-                        base["timeline2_post_spin2_to_freezer_mins"] = rec.cold_chain_transit_mins
-                        base["spin1_to_spin2_mins"] = int(round((dt_s2 - dt_s1).total_seconds() / 60.0))
+                fz1, fz2 = st.columns([2, 1])
+                new_frz = fz1.text_input(
+                    "Freezer / Rack / Box Location",
+                    value=rec.freezer_location or "",
+                    placeholder="e.g., -80 degC Ultra-Low Freezer | F1-R2-Box04",
+                    key=f"upd_frz_{rec.patient_anon_id}",
+                )
+                new_dur_days = fz2.number_input(
+                    "Planned Storage Duration (Days)",
+                    min_value=1,
+                    max_value=3650,
+                    value=int(base.get("storage_duration_days") or 365),
+                    step=30,
+                    key=f"upd_dur_{rec.patient_anon_id}",
+                )
+
+                st.markdown("**3. Baseline Lab Values, Clinical Checkboxes & Exclusion Status**")
+                l1, l2, l3, l4, l5 = st.columns(5)
+                val_cbc = l1.text_input("CBC", value=(base.get("CBC") or {}).get("value", ""), key=f"upd_cbc_{rec.patient_anon_id}")
+                val_lft = l2.text_input("LFT", value=(base.get("LFT") or {}).get("value", ""), key=f"upd_lft_{rec.patient_anon_id}")
+                val_cea = l3.text_input("CEA (ng/mL)", value=(base.get("CEA") or {}).get("value", ""), key=f"upd_cea_{rec.patient_anon_id}")
+                val_ca199 = l4.text_input("CA 19-9 (U/mL)", value=(base.get("CA 19-9") or {}).get("value", ""), key=f"upd_ca199_{rec.patient_anon_id}")
+                val_endo = l5.text_input(
+                    "Endoscopy / Colonoscopy",
+                    value=(base.get("Colonoscopy_Endoscopy") or {}).get("brief", "") or (base.get("Colonoscopy_Endoscopy") or {}).get("value", ""),
+                    key=f"upd_endo_v_{rec.patient_anon_id}",
+                )
+
+                c_b1, c_b2, c_b3, c_b4 = st.columns(4)
+                chk_hiv = c_b1.checkbox("HIV", value=bool(rec.chk_hiv), key=f"upd_hiv_{rec.patient_anon_id}")
+                chk_hcv = c_b2.checkbox("HCV", value=bool(rec.chk_hcv), key=f"upd_hcv_{rec.patient_anon_id}")
+                chk_hbv = c_b3.checkbox("HBV", value=bool(rec.chk_hbv), key=f"upd_hbv_{rec.patient_anon_id}")
+                chk_biopsy = c_b4.checkbox("Histopathology / Biopsy", value=bool(rec.chk_biopsy), key=f"upd_biopsy_{rec.patient_anon_id}")
+
+                c_b5, c_b6, c_b7, c_b8 = st.columns(4)
+                chk_consent = c_b5.checkbox("Signed Consent", value=bool((base.get("Consent") or {}).get("checked", False)), key=f"upd_consent_{rec.patient_anon_id}")
+                chk_imaging = c_b6.checkbox("Imaging", value=bool((base.get("Imaging") or {}).get("checked", False)), key=f"upd_img_{rec.patient_anon_id}")
+                chk_endo = c_b7.checkbox(
+                    "Colonoscopy / Endoscopy Done",
+                    value=bool((base.get("Colonoscopy_Endoscopy") or {}).get("checked", False)) or bool(val_endo.strip()),
+                    key=f"upd_endo_chk_{rec.patient_anon_id}",
+                )
+                chk_therapy_neg = c_b8.checkbox(
+                    "Therapy Negative (Naive)",
+                    value=bool(base.get("therapy_negative", True)),
+                    key=f"upd_tneg_{rec.patient_anon_id}",
+                )
+
+                ex_c1, ex_c2 = st.columns([1, 2.5])
+                upd_excl = ex_c1.checkbox(
+                    "Exclusion Criterion Triggered?",
+                    value=bool(rec.exclusion_triggered),
+                    key=f"upd_excl_{rec.patient_anon_id}",
+                )
+                upd_excl_notes = ex_c2.text_input(
+                    "Exclusion / Undocumented Parameter Notes",
+                    value=rec.exclusion_notes or "",
+                    key=f"upd_excl_notes_{rec.patient_anon_id}",
+                )
+
+                if st.button("Save All Changes to Master Sheet", key=f"btn_upd_params_{rec.patient_anon_id}", type="primary", use_container_width=True):
+                    old_id = rec.patient_anon_id
+                    clean_new_id = new_anon_id.strip() or old_id
+                    if clean_new_id != old_id and db.query(ClinicalIntakeRecord).filter_by(patient_anon_id=clean_new_id).first():
+                        st.error(f"Sample ID '{clean_new_id}' already exists. Choose a unique Sample ID.")
                     else:
-                        base["plasma_isolation_completed"] = False
-                        base["plasma_isolation_date"] = ""
-                    rec.cohort = new_cohort
-                    rec.age = int(new_age) if int(new_age) > 0 else None
-                    rec.freezer_location = new_frz.strip()
-                    rec.chk_cbc = bool(val_cbc.strip()) or rec.chk_cbc
-                    rec.chk_lft = bool(val_lft.strip()) or rec.chk_lft
-                    rec.chk_cea = bool(val_cea.strip()) or rec.chk_cea
-                    rec.chk_ca19_9 = bool(val_ca199.strip()) or rec.chk_ca19_9
-                    rec.chk_hiv = chk_hiv
-                    rec.chk_hcv = chk_hcv
-                    rec.chk_hbv = chk_hbv
-                    rec.chk_biopsy = chk_biopsy
+                        rec.patient_anon_id = clean_new_id
+                        if new_patient_name.strip():
+                            rec.patient_name = encrypt_pii(new_patient_name.strip())
+                        rec.cohort = new_cohort
+                        rec.age = int(new_age) if int(new_age) > 0 else None
+                        rec.sex = new_sex
+                        rec.tube_type = new_tube
+                        rec.blood_volume_ml = float(new_bvol)
+                        rec.collected_by = new_col_by.strip() or "Undocumented"
+                        rec.protocol_used = new_proto.strip() or "SOP-PLASMA-2SPIN-v1"
+                        rec.freezer_location = new_frz.strip()
+                        base["storage_duration_days"] = int(new_dur_days)
 
-                    for k_lab, v_lab in (("CBC", val_cbc), ("LFT", val_lft), ("CEA", val_cea), ("CA 19-9", val_ca199)):
-                        sec = dict(base.get(k_lab) or {})
-                        sec["value"] = v_lab.strip()
-                        base[k_lab] = sec
-                    c_sec = dict(base.get("Consent") or {})
-                    c_sec["checked"] = chk_consent
-                    base["Consent"] = c_sec
-                    grid["_baseline_lab_values"] = base
-                    rec.aliquot_grid = grid
+                        if col_undoc:
+                            rec.collection_datetime = None
+                        else:
+                            rec.collection_datetime = datetime.combine(new_col_date, new_col_time)
 
-                    from modules.clinical_intake.intake_form import evaluate_qc_deficiencies
-                    q_status, m_list = evaluate_qc_deficiencies(
-                        {
-                            "patient_anon_id": rec.patient_anon_id or "",
-                            "patient_name": "ENCRYPTED",
-                            "cohort": rec.cohort or "",
-                            "age": rec.age,
-                            "sex": rec.sex,
-                            "blood_volume_ml": rec.blood_volume_ml,
-                            "tube_type": rec.tube_type or "",
-                            "collected_by": rec.collected_by or "",
-                            "protocol_used": rec.protocol_used or "",
-                            "freezer_location": rec.freezer_location or "",
-                            "cold_chain_transit_mins": rec.cold_chain_transit_mins,
-                            "chk_cbc": rec.chk_cbc,
-                            "chk_lft": rec.chk_lft,
-                            "chk_hiv": rec.chk_hiv,
-                            "chk_hcv": rec.chk_hcv,
-                            "chk_hbv": rec.chk_hbv,
-                            "chk_cea": rec.chk_cea,
-                            "chk_ca19_9": rec.chk_ca19_9,
-                            "chk_biopsy": rec.chk_biopsy,
-                            "exclusion_triggered": rec.exclusion_triggered,
-                        },
-                        {
-                            "storage_duration_days": base.get("storage_duration_days", 365),
-                            "timestamps_undocumented": bool(base.get("timestamps_undocumented", False)),
-                            "plasma_isolation_completed": bool(base.get("plasma_isolation_completed", False)),
-                            "pre_spin_mins": base.get("timeline1_pre_spin_mins"),
-                            "spin1_to_spin2_mins": base.get("spin1_to_spin2_mins", 0),
-                            "chk_consent": chk_consent,
-                            "chk_endoscopy": bool((base.get("Colonoscopy_Endoscopy") or {}).get("checked", False)),
-                            "chk_therapy_negative": bool(base.get("therapy_negative", True)),
-                        },
-                    )
-                    rec.qc_status = q_status
-                    rec.missing_fields_summary = "; ".join(m_list) if m_list else "All Baseline Criteria Verified"
+                        if upd_iso_done:
+                            dt_s1 = datetime.combine(upd_iso_date, upd_s1_time)
+                            dt_s2 = datetime.combine(upd_iso_date, upd_s2_time)
+                            dt_frz = datetime.combine(upd_iso_date, upd_frz_time)
+                            rec.first_spin_datetime = dt_s1
+                            rec.second_spin_datetime = dt_s2
+                            rec.cold_storage_datetime = dt_frz
+                            rec.cold_chain_transit_mins = int(round((dt_frz - dt_s2).total_seconds() / 60.0))
+                            base["plasma_isolation_completed"] = True
+                            base["plasma_isolation_date"] = str(upd_iso_date)
+                            base["timestamps_undocumented"] = False
+                            if rec.collection_datetime:
+                                p_mins = int(round((dt_s1 - rec.collection_datetime).total_seconds() / 60.0))
+                                base["timeline1_pre_spin_mins"] = p_mins
+                                base["timeline1_pre_spin_days"] = round(p_mins / 1440.0, 2)
+                            else:
+                                base["timeline1_pre_spin_mins"] = None
+                                base["timeline1_pre_spin_days"] = 0.0
+                            base["timeline2_post_spin2_to_freezer_mins"] = rec.cold_chain_transit_mins
+                            base["spin1_to_spin2_mins"] = int(round((dt_s2 - dt_s1).total_seconds() / 60.0))
+                        else:
+                            rec.first_spin_datetime = None
+                            rec.second_spin_datetime = None
+                            rec.cold_storage_datetime = None
+                            rec.cold_chain_transit_mins = None
+                            base["plasma_isolation_completed"] = False
+                            base["plasma_isolation_date"] = ""
+                            base["timestamps_undocumented"] = bool(col_undoc)
+                            base["timeline1_pre_spin_mins"] = None
+                            base["timeline1_pre_spin_days"] = 0.0
+                            base["timeline2_post_spin2_to_freezer_mins"] = None
+                            base["spin1_to_spin2_mins"] = 0
 
-                    db.commit()
-                    backup_after_commit()
-                    log_activity(current_user, "UPDATE", "Clinical_Intake", f"Updated parameters for {rec.patient_anon_id} (QC: {q_status})")
-                    st.success(f"Updated parameters for {rec.patient_anon_id}!")
-                    st.rerun()
+                        rec.chk_cbc = bool(val_cbc.strip()) or rec.chk_cbc
+                        rec.chk_lft = bool(val_lft.strip()) or rec.chk_lft
+                        rec.chk_cea = bool(val_cea.strip()) or rec.chk_cea
+                        rec.chk_ca19_9 = bool(val_ca199.strip()) or rec.chk_ca19_9
+                        rec.chk_hiv = chk_hiv
+                        rec.chk_hcv = chk_hcv
+                        rec.chk_hbv = chk_hbv
+                        rec.chk_biopsy = chk_biopsy
+                        rec.exclusion_triggered = upd_excl
+                        rec.exclusion_notes = upd_excl_notes.strip()
+
+                        for k_lab, v_lab in (("CBC", val_cbc), ("LFT", val_lft), ("CEA", val_cea), ("CA 19-9", val_ca199)):
+                            sec = dict(base.get(k_lab) or {})
+                            sec["value"] = v_lab.strip()
+                            base[k_lab] = sec
+
+                        endo_sec = dict(base.get("Colonoscopy_Endoscopy") or {})
+                        endo_sec["checked"] = bool(chk_endo or val_endo.strip())
+                        endo_sec["brief"] = val_endo.strip()
+                        endo_sec["value"] = val_endo.strip()
+                        base["Colonoscopy_Endoscopy"] = endo_sec
+
+                        c_sec = dict(base.get("Consent") or {})
+                        c_sec["checked"] = chk_consent
+                        base["Consent"] = c_sec
+
+                        img_sec = dict(base.get("Imaging") or {})
+                        img_sec["checked"] = chk_imaging
+                        base["Imaging"] = img_sec
+
+                        base["therapy_negative"] = chk_therapy_neg
+                        grid["_baseline_lab_values"] = base
+                        rec.aliquot_grid = grid
+
+                        if clean_new_id != old_id:
+                            old_raw = db.query(BioEntity).filter_by(registry_id=f"{old_id}-RAW").first()
+                            if old_raw:
+                                old_raw.registry_id = f"{clean_new_id}-RAW"
+                                old_raw.name = f"{clean_new_id} ({new_patient_name.strip() or dec_name}) - Primary {new_tube}"
+                            st.session_state["active_three_pane_patient_id"] = clean_new_id
+
+                        from modules.clinical_intake.intake_form import evaluate_qc_deficiencies
+                        q_status, m_list = evaluate_qc_deficiencies(
+                            {
+                                "patient_anon_id": rec.patient_anon_id or "",
+                                "patient_name": new_patient_name.strip() or dec_name or "ENCRYPTED",
+                                "cohort": rec.cohort or "",
+                                "age": rec.age,
+                                "sex": rec.sex,
+                                "blood_volume_ml": rec.blood_volume_ml,
+                                "tube_type": rec.tube_type or "",
+                                "collected_by": rec.collected_by or "",
+                                "protocol_used": rec.protocol_used or "",
+                                "freezer_location": rec.freezer_location or "",
+                                "cold_chain_transit_mins": rec.cold_chain_transit_mins,
+                                "chk_cbc": rec.chk_cbc,
+                                "chk_lft": rec.chk_lft,
+                                "chk_hiv": rec.chk_hiv,
+                                "chk_hcv": rec.chk_hcv,
+                                "chk_hbv": rec.chk_hbv,
+                                "chk_cea": rec.chk_cea,
+                                "chk_ca19_9": rec.chk_ca19_9,
+                                "chk_biopsy": rec.chk_biopsy,
+                                "exclusion_triggered": rec.exclusion_triggered,
+                            },
+                            {
+                                "storage_duration_days": int(new_dur_days),
+                                "timestamps_undocumented": bool(col_undoc),
+                                "plasma_isolation_completed": bool(upd_iso_done),
+                                "pre_spin_mins": base.get("timeline1_pre_spin_mins"),
+                                "spin1_to_spin2_mins": base.get("spin1_to_spin2_mins", 0),
+                                "chk_consent": chk_consent,
+                                "chk_endoscopy": bool(chk_endo or val_endo.strip()),
+                                "chk_therapy_negative": chk_therapy_neg,
+                            },
+                        )
+                        rec.qc_status = q_status
+                        rec.missing_fields_summary = "; ".join(m_list) if m_list else "All Baseline Criteria Verified"
+
+                        db.commit()
+                        backup_after_commit()
+                        log_activity(current_user, "UPDATE", "Clinical_Intake", f"Full Master Sheet edit saved for {rec.patient_anon_id} (QC: {q_status})")
+                        st.success(f"Saved all updates for {rec.patient_anon_id}! (QC Status: {q_status})")
+                        st.rerun()
 
     # =========================================================================
     # BOTTOM-RIGHT WINDOW: PINPOINTED BASELINE PICTURES
