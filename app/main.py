@@ -99,6 +99,33 @@ with st.sidebar:
 
     st.divider()
     if not visitor_mode:
+        import io, zipfile
+        from storage_router.local_vault_engine import ACTIVE_VAULT_ROOT, LOCAL_MASTER_DB
+
+        def _build_vault_zip() -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                if os.path.exists(LOCAL_MASTER_DB):
+                    zf.write(LOCAL_MASTER_DB, arcname="aliquotos_master.db")
+                for sub in ("attachments", "journals"):
+                    sub_dir = os.path.join(ACTIVE_VAULT_ROOT, sub)
+                    if os.path.exists(sub_dir):
+                        for root, _, files in os.walk(sub_dir):
+                            for fn in files:
+                                full = os.path.join(root, fn)
+                                rel = os.path.relpath(full, ACTIVE_VAULT_ROOT)
+                                zf.write(full, arcname=rel)
+            return buf.getvalue()
+
+        st.download_button(
+            label="Download Complete Vault (.zip)",
+            data=_build_vault_zip(),
+            file_name=f"AliquotOS_Vault_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+            mime="application/zip",
+            use_container_width=True,
+            help="Downloads the complete SQLite database plus all uploaded clinical & ELN photos/PDFs.",
+        )
+
         st.subheader("3-Account Segregated Vaults")
         for v_name, info in _cached_vault_status().items():
             badge = "[CONNECTED]" if info["connected"] else "[LOCAL]"
