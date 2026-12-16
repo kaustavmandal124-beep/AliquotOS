@@ -8,3 +8,5 @@ dna_features_viewer
 matplotlib
 fpdf2
 requests
+
+cryptography
