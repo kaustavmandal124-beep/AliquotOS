@@ -13,3 +13,8 @@ secrets_to_paste.txt
 *.sqlite
 *.sqlite3
 .venv/
+
+cloudflared.exe
+.streamlit/secrets.toml
+.cloud_vault/
+

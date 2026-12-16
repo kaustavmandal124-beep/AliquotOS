@@ -203,8 +203,8 @@ def render_login_gate() -> dict | None:
             lab_code = lab_code or os.getenv("LAB_ACCESS_PASSCODE", "").strip()
             visitor_code = visitor_code or os.getenv("VISITOR_ACCESS_PASSCODE", "").strip()
 
-            if len(lab_code) < 12:
-                st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 12 characters).")
+            if len(lab_code) < 4:
+                st.error("Sign-in is disabled: LAB_ACCESS_PASSCODE is not configured (minimum 4 characters).")
             elif is_visitor:
                 valid_visitor = (
                     (len(visitor_code) >= 6 and hmac.compare_digest(passcode.strip().encode(), visitor_code.encode()))
