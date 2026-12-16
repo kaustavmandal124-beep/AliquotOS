@@ -761,7 +761,9 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_lab
         stamp_str = f"Account: {current_user.get('email')} | Operator: {entered_by.strip() or operator_default} | Saved: {now_str}"
         linked_str = ", ".join(detected_mentions)
 
-        if existing_entry:
+        target_entry = existing_entry or db.query(ELNEntry).filter_by(experiment_code=exp_code).first()
+        if target_entry:
+            existing_entry = target_entry
             existing_entry.title = title_val.strip()
             existing_entry.linked_sample_id = linked_str or None
             existing_entry.content_markdown = live_html
