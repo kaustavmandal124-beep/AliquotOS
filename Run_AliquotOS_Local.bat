@@ -10,6 +10,7 @@ if exist "F:\" (
     set TMP=E:\AliquotOS_Temp_Vault\temp
 )
 set STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
-call venv\Scripts\activate.bat
+call .venv\Scripts\activate.bat
 streamlit run app\main.py --server.port 8501 --server.address 0.0.0.0
 pause
+
