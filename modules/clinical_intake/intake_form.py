@@ -146,7 +146,7 @@ def _criterion_widget(
     allow_multiple: bool = False,
     anon_id: str = "",
     patient_name: str = "",
-, anon_id=anon_id, patient_name=patient_name):
+):
     rev = st.session_state.get("_intake_rev", 0)
     kp = f"{key_prefix}_v{rev}"
     checked = st.checkbox(label, key=f"{kp}_chk")
