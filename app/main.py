@@ -87,6 +87,34 @@ with st.sidebar:
         if st.button("Open Goals & Reminders Pop-Up", use_container_width=True):
             show_goals_reminders_popup(current_user)
 
+        import io, zipfile
+        from datetime import datetime as _dt_zip
+        from storage_router.local_vault_engine import ACTIVE_VAULT_ROOT, LOCAL_MASTER_DB
+
+        def _build_patient_vault_zip() -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                if os.path.exists(LOCAL_MASTER_DB):
+                    zf.write(LOCAL_MASTER_DB, arcname="aliquotos_master.db")
+                for sub in ("Patients", "attachments", "journals"):
+                    sub_dir = os.path.join(ACTIVE_VAULT_ROOT, sub)
+                    if os.path.exists(sub_dir):
+                        for root, _, files in os.walk(sub_dir):
+                            for fn in files:
+                                full = os.path.join(root, fn)
+                                rel = os.path.relpath(full, ACTIVE_VAULT_ROOT)
+                                zf.write(full, arcname=rel)
+            return buf.getvalue()
+
+        st.download_button(
+            label="Download Patient Folders & DB (.zip)",
+            data=_build_patient_vault_zip(),
+            file_name=f"AliquotOS_Vault_{_dt_zip.now().strftime('%Y%m%d_%H%M%S')}.zip",
+            mime="application/zip",
+            use_container_width=True,
+            help=r"Downloads aliquotos_master.db plus all Patients/<ID_Name>/ folders to extract directly into F:\AliquotOS_Vault",
+        )
+
     if st.button("Sign Out / Switch Operator", use_container_width=True):
         log_activity(
             current_user,
