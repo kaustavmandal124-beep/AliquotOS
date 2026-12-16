@@ -785,7 +785,9 @@ def render_patient_excel_and_drawer(current_user: dict):
                 if not u_files:
                     st.error("Choose at least one image or PDF file first.")
                 else:
-                    saved_paths = _save_files(u_files, f"{rec.patient_anon_id}_{u_cat_key.lower()}")
+                    from app.pii_crypto import decrypt_pii
+                    dec_pname = decrypt_pii(rec.patient_name) if rec.patient_name else ""
+                    saved_paths = _save_files(u_files, f"{rec.patient_anon_id}_{u_cat_key.lower()}", anon_id=rec.patient_anon_id, patient_name=dec_pname)
                     sec = dict(base.get(u_cat_key) or {})
                     existing_ev = list(sec.get("evidence") or [])
                     existing_ev.extend(saved_paths)
@@ -818,7 +820,7 @@ def render_patient_excel_and_drawer(current_user: dict):
                     db.commit()
                     backup_after_commit()
                     log_activity(current_user, "UPLOAD", "Baseline_Photo", f"Pinned {len(saved_paths)} file(s) to {u_cat_label} for {rec.patient_anon_id}")
-                    st.success(f"Pinned {len(saved_paths)} file(s) under [{u_cat_label}] on F:\\AliquotOS_Vault!")
+                    st.success(f"Pinned {len(saved_paths)} file(s) under [{u_cat_label}] inside {os.path.dirname(saved_paths[0])}!")
                     st.rerun()
 
     db.close()

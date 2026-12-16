@@ -1,3 +1,4 @@
+import re
 ﻿import os
 import streamlit as st
 from datetime import datetime, date, time, timedelta
@@ -96,13 +97,36 @@ def evaluate_qc_deficiencies(record_data: dict, extra_checks: dict) -> tuple[str
     return "Complete", []
 
 
-def _save_files(files_list, prefix: str) -> list[str]:
+def _sanitize_folder_label(raw: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", (raw or "").strip())
+    cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
+    return cleaned
+
+
+def _get_patient_folder(anon_id: str = "", patient_name: str = "") -> str:
+    from storage_router.local_vault_engine import ACTIVE_VAULT_ROOT
+    sid = _sanitize_folder_label(anon_id)
+    pname = _sanitize_folder_label(patient_name)
+    if sid and pname:
+        folder_name = f"{sid}_{pname}"
+    elif sid:
+        folder_name = sid
+    elif pname:
+        folder_name = pname
+    else:
+        folder_name = "_Unassigned_Staging"
+    dest = os.path.join(ACTIVE_VAULT_ROOT, "Patients", folder_name)
+    os.makedirs(dest, exist_ok=True)
+    return dest
+
+
+def _save_files(files_list, prefix: str, anon_id: str = "", patient_name: str = "") -> list[str]:
     saved = []
     if not files_list:
         return saved
     if not isinstance(files_list, list):
         files_list = [files_list]
-    dest_dir = get_attachment_dir("clinical")
+    dest_dir = _get_patient_folder(anon_id, patient_name)
     for idx, f_obj in enumerate(files_list, start=1):
         if f_obj is not None:
             fname = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{idx}_{f_obj.name}"
@@ -114,40 +138,49 @@ def _save_files(files_list, prefix: str) -> list[str]:
     return saved
 
 
-def _criterion_widget(label: str, key_prefix: str, needs_value: bool = True, placeholder: str = "", allow_multiple: bool = False):
-    checked = st.checkbox(label, key=f"{key_prefix}_chk")
+def _criterion_widget(
+    label: str,
+    key_prefix: str,
+    needs_value: bool = True,
+    placeholder: str = "",
+    allow_multiple: bool = False,
+    anon_id: str = "",
+    patient_name: str = "",
+, anon_id=anon_id, patient_name=patient_name):
+    rev = st.session_state.get("_intake_rev", 0)
+    kp = f"{key_prefix}_v{rev}"
+    checked = st.checkbox(label, key=f"{kp}_chk")
     val = ""
     files = []
     if checked:
         if needs_value:
-            val = st.text_input(f"{label} Value / Brief", placeholder=placeholder, key=f"{key_prefix}_val")
+            val = st.text_input(f"{label} Value / Brief", placeholder=placeholder, key=f"{kp}_val")
         if allow_multiple:
             ups = st.file_uploader(
                 f"Upload {label} (Multiple)",
                 type=["png", "jpg", "jpeg", "pdf"],
                 accept_multiple_files=True,
-                key=f"{key_prefix}_mup",
+                key=f"{kp}_mup",
             )
-            files = _save_files(ups, key_prefix)
-            cam = st.camera_input(f"Snap {label}", key=f"{key_prefix}_cam")
+            files = _save_files(ups, key_prefix, anon_id=anon_id, patient_name=patient_name)
+            cam = st.camera_input(f"Snap {label}", key=f"{kp}_cam")
             if cam:
-                files.extend(_save_files([cam], f"{key_prefix}_cam"))
+                files.extend(_save_files([cam], f"{key_prefix}_cam", anon_id=anon_id, patient_name=patient_name))
         else:
             mode = st.radio(
                 f"{label} Source",
                 ["Upload File", "Use Camera"],
                 horizontal=True,
-                key=f"{key_prefix}_md",
+                key=f"{kp}_md",
                 label_visibility="collapsed",
             )
             photo = (
-                st.camera_input(f"Snap {label}", key=f"{key_prefix}_cam")
+                st.camera_input(f"Snap {label}", key=f"{kp}_cam")
                 if mode == "Use Camera"
-                else st.file_uploader(f"Attach {label}", type=["png", "jpg", "jpeg", "pdf"], key=f"{key_prefix}_up")
+                else st.file_uploader(f"Upload {label}", type=["png", "jpg", "jpeg", "pdf"], key=f"{kp}_up")
             )
-            files = _save_files(photo, key_prefix)
-        if files:
-            st.caption(f"Saved {len(files)} file(s) to F:\\AliquotOS_Vault")
+            if photo:
+                files = _save_files([photo], key_prefix, anon_id=anon_id, patient_name=patient_name)
     return checked, val, files
 
 
@@ -160,9 +193,11 @@ def _reset_intake_form_state():
         if k.startswith(prefixes):
             st.session_state.pop(k, None)
     st.session_state.pop("_last_saved_patient_banner", None)
+    st.session_state["_intake_rev"] = st.session_state.get("_intake_rev", 0) + 1
 
 
 def render_intake_form(current_user: dict):
+    rev = st.session_state.get("_intake_rev", 0)
     top_l, top_r = st.columns([3, 1.2])
     with top_l:
         st.caption("Timeline 1 tracks whole-blood stability (7 days for Streck BCT; 120 mins for EDTA). If any time or clinical parameter was not documented at arrival, tick the Undocumented option below—you can update it anytime later from the Patient Master Sheet.")
@@ -176,25 +211,25 @@ def render_intake_form(current_user: dict):
 
     st.subheader("A. Patient & Cohort Identification")
     c1, c2, c3, c4 = st.columns(4)
-    anon_id = c1.text_input("Patient Sample ID", placeholder="e.g., PD-CRC-001", key="intake_anon_id")
-    patient_name = c2.text_input("Patient Full Name", key="intake_patient_name")
+    anon_id = c1.text_input("Patient Sample ID", placeholder="e.g., PD-CRC-001", key=f"intake_anon_id_v{rev}")
+    patient_name = c2.text_input("Patient Full Name", key=f"intake_patient_name_v{rev}")
     cohort = c3.selectbox(
         "Patient Cohort",
         ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control", "Pending / Undocumented Classification"],
-        key="intake_cohort",
+        key=f"intake_cohort_v{rev}",
     )
-    age = c4.number_input("Age (Years, 0 = Undocumented)", min_value=0, max_value=120, value=50, key="intake_age")
+    age = c4.number_input("Age (Years, 0 = Undocumented)", min_value=0, max_value=120, value=50, key=f"intake_age_v{rev}")
 
     c5, c6, c7, c8 = st.columns(4)
-    sex = c5.selectbox("Sex", ["Male", "Female", "Other", "Undocumented"], key="intake_sex")
+    sex = c5.selectbox("Sex", ["Male", "Female", "Other", "Undocumented"], key=f"intake_sex_v{rev}")
     timestamps_undocumented = c6.checkbox(
         "Collection / Spin Times Undocumented at Intake",
         value=False,
-        key="intake_ts_undoc",
+        key=f"intake_ts_undoc_v{rev}",
         help="Check this if exact blood draw or spin timestamps were not documented on arrival. Sample saves cleanly as Incomplete_Flagged and can be updated anytime later.",
     )
-    col_date = c7.date_input("Collection Date", value=date.today(), disabled=timestamps_undocumented, key="intake_col_date")
-    col_time = c8.time_input("Collection Time", value=time(9, 0), disabled=timestamps_undocumented, key="intake_col_time")
+    col_date = c7.date_input("Collection Date", value=date.today(), disabled=timestamps_undocumented, key=f"intake_col_date_v{rev}")
+    col_time = c8.time_input("Collection Time", value=time(9, 0), disabled=timestamps_undocumented, key=f"intake_col_time_v{rev}")
 
     st.subheader("B. 2-Timeline Processing: Whole-Blood Window & Post-2nd-Spin Freezer Cold-Chain")
     st.markdown("**Plasma Isolated?**")
@@ -202,14 +237,14 @@ def render_intake_form(current_user: dict):
         "Yes ? Plasma Isolated (Tick to enter Plasma Isolation Date, Spin Times & Freezer Storage; leave unticked for whole-blood BCT hold)",
         value=False,
         disabled=timestamps_undocumented,
-        key="intake_plasma_isolated_chk",
+        key=f"intake_plasma_isolated_chk_v{rev}",
     )
 
     p0, p1, p2, p3 = st.columns(4)
-    tube_type = p0.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST", "Undocumented"], key="intake_tube_type")
-    blood_vol = p1.number_input("Blood Volume (mL, 0 = Undocumented)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key="intake_blood_vol")
-    collected_by = p2.text_input("Blood Taken By (Leave blank if undocumented)", placeholder="Phlebotomist / Nurse", key="intake_collected_by")
-    protocol_used = p3.text_input("Processing Protocol", value="SOP-PLASMA-2SPIN-v1", key="intake_protocol")
+    tube_type = p0.selectbox("Tube Type", ["Streck cfDNA BCT", "K2-EDTA", "PaxGene Blood ccfDNA", "Serum SST", "Undocumented"], key=f"intake_tube_type_v{rev}")
+    blood_vol = p1.number_input("Blood Volume (mL, 0 = Undocumented)", min_value=0.0, max_value=50.0, value=10.0, step=0.5, key=f"intake_blood_vol_v{rev}")
+    collected_by = p2.text_input("Blood Taken By (Leave blank if undocumented)", placeholder="Phlebotomist / Nurse", key=f"intake_collected_by_v{rev}")
+    protocol_used = p3.text_input("Processing Protocol", value="SOP-PLASMA-2SPIN-v1", key=f"intake_protocol_v{rev}")
 
     if timestamps_undocumented:
         isolation_date = None
@@ -250,10 +285,10 @@ def render_intake_form(current_user: dict):
         )
     else:
         s1, s2, s3, s4 = st.columns(4)
-        isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key="intake_iso_date")
-        spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key="intake_spin1_time")
-        spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key="intake_spin2_time")
-        storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), key="intake_storage_time")
+        isolation_date = s1.date_input("Plasma Isolation Date", value=col_date, key=f"intake_iso_date_v{rev}")
+        spin1_time = s2.time_input("1st Spin Time (1600g)", value=time(9, 45), key=f"intake_spin1_time_v{rev}")
+        spin2_time = s3.time_input("2nd Spin Time (12000rpm)", value=time(10, 5), key=f"intake_spin2_time_v{rev}")
+        storage_time = s4.time_input("Freezer Shift Time (Post-2nd Spin)", value=time(10, 15), key=f"intake_storage_time_v{rev}")
 
         dt_collection = datetime.combine(col_date, col_time)
         dt_spin1 = datetime.combine(isolation_date, spin1_time)
@@ -284,9 +319,9 @@ def render_intake_form(current_user: dict):
         m4.metric("Freezer Cold-Chain Start", dt_storage.strftime("%d-%b %H:%M"))
 
         f1, f2, f3, f4 = st.columns(4)
-        freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer", "Undocumented"], key="intake_freezer_temp")
-        freezer_box = f2.text_input("Freezer / Rack / Box ID (Blank if undocumented)", placeholder="e.g., F1-R2-Box04", key="intake_freezer_box")
-        storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key="intake_storage_days")
+        freezer_temp = f1.selectbox("Freezer Storage Temp", ["-80 degC Ultra-Low Freezer", "-20 degC Freezer", "Undocumented"], key=f"intake_freezer_temp_v{rev}")
+        freezer_box = f2.text_input("Freezer / Rack / Box ID (Blank if undocumented)", placeholder="e.g., F1-R2-Box04", key=f"intake_freezer_box_v{rev}")
+        storage_duration_days = f3.number_input("Planned Storage Duration (Days)", min_value=1, max_value=3650, value=365, step=30, key=f"intake_storage_days_v{rev}")
         base_storage_dt = dt_storage or datetime.now()
         storage_until_dt = base_storage_dt + timedelta(days=int(storage_duration_days))
         f4.text_input("Stored From -> Until (Auto)", value=f"{base_storage_dt.strftime('%d-%b-%Y %H:%M')} -> {storage_until_dt.strftime('%d-%b-%Y %H:%M')}", disabled=True)
@@ -296,38 +331,38 @@ def render_intake_form(current_user: dict):
     st.subheader("C. Baseline Inclusion / Exclusion Criteria (Tick Only Documented Items)")
     r1_1, r1_2, r1_3, r1_4 = st.columns(4)
     with r1_1:
-        chk_cbc, val_cbc, img_cbc = _criterion_widget("CBC", "cbc", True, "Hb 13.2 / WBC 7.4")
+        chk_cbc, val_cbc, img_cbc = _criterion_widget("CBC", "cbc", True, "Hb 13.2 / WBC 7.4", anon_id=anon_id, patient_name=patient_name)
     with r1_2:
-        chk_lft, val_lft, img_lft = _criterion_widget("LFT", "lft", True, "Bili 0.8 / ALT 28")
+        chk_lft, val_lft, img_lft = _criterion_widget("LFT", "lft", True, "Bili 0.8 / ALT 28", anon_id=anon_id, patient_name=patient_name)
     with r1_3:
-        chk_hiv, val_hiv, img_hiv = _criterion_widget("HIV", "hiv", True, "Non-Reactive")
+        chk_hiv, val_hiv, img_hiv = _criterion_widget("HIV", "hiv", True, "Non-Reactive", anon_id=anon_id, patient_name=patient_name)
     with r1_4:
-        chk_hcv, val_hcv, img_hcv = _criterion_widget("HCV", "hcv", True, "Non-Reactive")
+        chk_hcv, val_hcv, img_hcv = _criterion_widget("HCV", "hcv", True, "Non-Reactive", anon_id=anon_id, patient_name=patient_name)
 
     r2_1, r2_2, r2_3, r2_4 = st.columns(4)
     with r2_1:
-        chk_hbv, val_hbv, img_hbv = _criterion_widget("HBV", "hbv", True, "Non-Reactive")
+        chk_hbv, val_hbv, img_hbv = _criterion_widget("HBV", "hbv", True, "Non-Reactive", anon_id=anon_id, patient_name=patient_name)
     with r2_2:
-        chk_cea, val_cea, img_cea = _criterion_widget("CEA", "cea", True, "ng/mL (e.g., 4.2)")
+        chk_cea, val_cea, img_cea = _criterion_widget("CEA", "cea", True, "ng/mL (e.g., 4.2, anon_id=anon_id, patient_name=patient_name)")
     with r2_3:
-        chk_ca19_9, val_ca19_9, img_ca19_9 = _criterion_widget("CA 19-9", "ca199", True, "U/mL (e.g., 22.0)")
+        chk_ca19_9, val_ca19_9, img_ca19_9 = _criterion_widget("CA 19-9", "ca199", True, "U/mL (e.g., 22.0, anon_id=anon_id, patient_name=patient_name)")
     with r2_4:
-        chk_biopsy, _, img_biopsy = _criterion_widget("Histopathology / Biopsy", "biopsy", needs_value=False)
+        chk_biopsy, _, img_biopsy = _criterion_widget("Histopathology / Biopsy", "biopsy", needs_value=False, anon_id=anon_id, patient_name=patient_name)
 
     st.markdown("**Clinical Consent, Imaging, Endoscopy & Therapy Status**")
     r3_1, r3_2, r3_3, r3_4 = st.columns(4)
     with r3_1:
-        chk_consent, _, img_consent = _criterion_widget("Signed Consent (Upload Only)", "consent", needs_value=False, allow_multiple=False)
+        chk_consent, _, img_consent = _criterion_widget("Signed Consent (Upload Only, anon_id=anon_id, patient_name=patient_name)", "consent", needs_value=False, allow_multiple=False)
     with r3_2:
-        chk_imaging, _, img_imaging = _criterion_widget("Imaging (Multiple Pictures)", "imaging", needs_value=False, allow_multiple=True)
+        chk_imaging, _, img_imaging = _criterion_widget("Imaging (Multiple Pictures, anon_id=anon_id, patient_name=patient_name)", "imaging", needs_value=False, allow_multiple=True)
     with r3_3:
-        chk_endoscopy, val_endoscopy, img_endoscopy = _criterion_widget("Colonoscopy / Endoscopy", "endoscopy", True, "Brief findings...", allow_multiple=True)
+        chk_endoscopy, val_endoscopy, img_endoscopy = _criterion_widget("Colonoscopy / Endoscopy", "endoscopy", True, "Brief findings...", allow_multiple=True, anon_id=anon_id, patient_name=patient_name)
     with r3_4:
-        chk_therapy_negative = st.checkbox("Therapy Negative (Treatment-Naive)", key="therapy_neg_chk")
+        chk_therapy_negative = st.checkbox("Therapy Negative (Treatment-Naive)", key=f"therapy_neg_chk_v{rev}")
 
     ex1, ex2 = st.columns([1, 3])
-    exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?", key="excl_chk")
-    exclusion_notes = ex2.text_input("Exclusion / Undocumented Parameter Notes", key="excl_notes")
+    exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?", key=f"excl_chk_v{rev}")
+    exclusion_notes = ex2.text_input("Exclusion / Undocumented Parameter Notes", key=f"excl_notes_v{rev}")
 
     grid_data = default_20_slot_grid()
     baseline_details = {
@@ -419,6 +454,23 @@ def render_intake_form(current_user: dict):
             db.close()
             return
 
+        import shutil as _shutil
+        final_patient_dir = _get_patient_folder(anon_id.strip(), patient_name.strip())
+        for _sec_key, _sec_val in baseline_details.items():
+            if isinstance(_sec_val, dict) and isinstance(_sec_val.get("evidence"), list):
+                updated_paths = []
+                for _fp in _sec_val["evidence"]:
+                    if _fp and os.path.exists(_fp):
+                        _target_fp = os.path.join(final_patient_dir, os.path.basename(_fp))
+                        if os.path.abspath(_fp) != os.path.abspath(_target_fp):
+                            _shutil.move(_fp, _target_fp)
+                        updated_paths.append(_target_fp)
+                    else:
+                        updated_paths.append(_fp)
+                _sec_val["evidence"] = updated_paths
+        grid_data["_baseline_lab_values"] = baseline_details
+        db_payload["aliquot_grid"] = grid_data
+
         vault_json = {k: v for k, v in db_payload.items() if k != "patient_name"}
         vault_json["baseline_lab_values"] = baseline_details
         vault_ref = MultiAccountVaultRouter.sync_payload(
@@ -476,7 +528,7 @@ def render_intake_form(current_user: dict):
             log_activity(current_user, "CREATE", "Clinical_Intake", f"Created intake {clean_id} (QC {qc_status}).")
 
             st.session_state["_last_saved_patient_banner"] = (
-                f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | Saved to F:\\AliquotOS_Vault & mirrored to E:\\"
+                f"Saved {clean_id} ({patient_name.strip()}) | Status: {qc_status} | Folder: {final_patient_dir}"
             )
             if qc_status == "Complete":
                 st.success(f"Saved {clean_id}! QC Passed 100%.")
