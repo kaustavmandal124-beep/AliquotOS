@@ -1,4 +1,4 @@
-﻿import hmac
+import hmac
 import os
 import base64
 from datetime import datetime

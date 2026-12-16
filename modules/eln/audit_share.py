@@ -1,4 +1,4 @@
-﻿import urllib.parse
+import urllib.parse
 from datetime import datetime, date
 import streamlit as st
 from fpdf import FPDF

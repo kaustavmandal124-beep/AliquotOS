@@ -1,4 +1,4 @@
-﻿import streamlit as st
+import streamlit as st
 from modules.calendar_goals.team_calendar import render_team_calendar
 from modules.calendar_goals.goals_escalations import render_goals_and_escalations
 

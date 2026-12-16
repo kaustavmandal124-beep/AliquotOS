@@ -1,4 +1,4 @@
-﻿import streamlit as st
+import streamlit as st
 
 
 def inject_device_responsive_views():

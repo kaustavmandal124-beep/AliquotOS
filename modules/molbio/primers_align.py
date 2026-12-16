@@ -1,4 +1,4 @@
-﻿import re
+import re
 import streamlit as st
 from Bio.Seq import Seq
 from Bio.SeqUtils import gc_fraction, MeltingTemp as mt

@@ -1,4 +1,4 @@
-﻿import streamlit as st
+import streamlit as st
 from modules.registry_lims.entity_registry import render_entity_registry
 from modules.registry_lims.lineage_tree import render_lineage_tree
 from modules.registry_lims.freezer_map import render_freezer_map

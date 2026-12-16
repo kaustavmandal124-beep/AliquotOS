@@ -1,4 +1,4 @@
-﻿import hmac
+import hmac
 import os
 import sqlite3
 import tempfile

@@ -1,4 +1,4 @@
-﻿from app.pii_crypto import render_pii
+from app.pii_crypto import render_pii
 from datetime import datetime, timedelta
 import pandas as pd
 import plotly.graph_objects as go

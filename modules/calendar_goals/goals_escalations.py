@@ -1,4 +1,4 @@
-﻿import os
+import os
 from datetime import datetime
 import streamlit as st
 from database.models import SessionLocal, User, CalendarGoalEvent

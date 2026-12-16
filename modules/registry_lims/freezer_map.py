@@ -1,4 +1,4 @@
-﻿import streamlit as st
+import streamlit as st
 from database.models import SessionLocal, BioEntity, StorageSlot
 from database.models import backup_after_commit
 from app.audit_logger import log_activity

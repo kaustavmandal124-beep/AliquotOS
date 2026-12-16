@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import smtplib
 from datetime import date
