@@ -387,6 +387,27 @@ def render_intake_form(current_user: dict):
             f"{anon_id.strip()}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
             vault_json,
         )
+        # Embed uploaded clinical images/PDFs as base64 in JSON so they survive Cloud restarts & sync to F:\
+        import base64 as _b64
+        embedded_files = []
+        for _key, _val in list(db_payload.items()):
+            _paths = _val if isinstance(_val, list) else ([_val] if isinstance(_val, str) and os.path.exists(_val) else [])
+            for _p in _paths:
+                if isinstance(_p, str) and os.path.exists(_p) and os.path.isfile(_p):
+                    try:
+                        with open(_p, "rb") as _fp:
+                            embedded_files.append({
+                                "filename": os.path.basename(_p),
+                                "field": _key,
+                                "b64": _b64.b64encode(_fp.read()).decode("ascii"),
+                            })
+                    except Exception:
+                        pass
+        if embedded_files:
+            hist = dict(db_payload.get("clinical_history_json") or {})
+            hist["_embedded_attachments"] = embedded_files
+            db_payload["clinical_history_json"] = hist
+
         db_payload["gdrive_clinical_file_id"] = vault_ref
 
         try:

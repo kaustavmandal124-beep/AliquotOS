@@ -176,6 +176,34 @@ def mirror_cloud_to_local_vault(cloud_url: str | None = None) -> tuple[bool, str
 
             os.replace(staging_db, local_db_path)
 
+            # Extract all embedded clinical pictures/PDFs into F:\AliquotOS_Vault\Web_App_Downloads\pictures\
+            import base64 as _b64
+            dl_root = r"F:\AliquotOS_Vault\Web_App_Downloads" if os.path.exists("F:\\") else r"E:\AliquotOS_Temp_Vault\Web_App_Downloads"
+            pic_dir = os.path.join(dl_root, "pictures")
+            db_dir = os.path.join(dl_root, "database")
+            os.makedirs(pic_dir, exist_ok=True)
+            os.makedirs(db_dir, exist_ok=True)
+            shutil.copy2(local_db_path, os.path.join(db_dir, "aliquotos_synced_master.db"))
+
+            c_img = sqlite3.connect(f"file:{local_db_path}?mode=ro", uri=True)
+            try:
+                for (hist_raw,) in c_img.execute("SELECT clinical_history_json FROM clinical_intake_records").fetchall():
+                    if not hist_raw:
+                        continue
+                    hist_obj = json.loads(hist_raw) if isinstance(hist_raw, str) else hist_raw
+                    for item in (hist_obj or {}).get("_embedded_attachments", []):
+                        fn = os.path.basename(item.get("filename", ""))
+                        b64_data = item.get("b64", "")
+                        if fn and b64_data:
+                            out_p = os.path.join(pic_dir, fn)
+                            if not os.path.exists(out_p):
+                                with open(out_p, "wb") as _out:
+                                    _out.write(_b64.b64decode(b64_data))
+            except Exception:
+                pass
+            finally:
+                c_img.close()
+
             from storage_router.local_vault_engine import local_firewall_backup
             local_firewall_backup(local_db_path)
 
