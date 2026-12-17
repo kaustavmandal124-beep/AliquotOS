@@ -264,6 +264,30 @@ def render_patient_excel_and_drawer(current_user: dict):
 
     sorted_records = sorted(records, key=_natural_id_key)
 
+    import re as _re_grp
+
+    _COHORT_RANK = {
+        "colon": 0,
+        "rectal": 1,
+        "colorectal": 2,
+        "polyp": 3,
+        "healthy control": 4,
+        "healthy": 4,
+        "pending / undocumented classification": 5,
+    }
+
+    def _master_group_sort_key(rec_obj):
+        c_raw = str(rec_obj.cohort or "").strip().lower()
+        rank = _COHORT_RANK.get(c_raw, 99)
+        sid = str(rec_obj.patient_anon_id or "").strip()
+        parts = [int(p) if p.isdigit() else p.lower() for p in _re_grp.split(r"(\d+)", sid)]
+        return (rank, c_raw, parts)
+
+    if "sorted_records" in locals():
+        sorted_records = sorted(sorted_records, key=_master_group_sort_key)
+    else:
+        records = sorted(records, key=_master_group_sort_key)
+
     table_rows = []
     filtered_records = []
     for r in sorted_records:
