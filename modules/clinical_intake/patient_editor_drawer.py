@@ -35,6 +35,7 @@ EVIDENCE_CATEGORIES = [
     ("Imaging", "Imaging"),
     ("Colonoscopy_Endoscopy", "Colonoscopy / Endoscopy"),
     ("Consent", "Signed Consent"),
+    ("Extra_Tests", "Extra / Non-Baseline Tests (e.g., Stool Test)"),
 ]
 
 
@@ -322,6 +323,33 @@ def render_patient_excel_and_drawer(current_user: dict):
         db.close()
         return
 
+    # FINAL_DEFINITIVE_COHORT_SORT
+    import re as _re_final
+    def _final_cohort_sort_key(pair):
+        rec_obj, row_d = pair
+        c_low = str(rec_obj.cohort or row_d.get("Cohort") or "").strip().lower()
+        if "colorectal" in c_low:
+            rank = 2
+        elif "colon" in c_low:
+            rank = 0
+        elif "rectal" in c_low:
+            rank = 1
+        elif "polyp" in c_low:
+            rank = 3
+        elif "healthy" in c_low:
+            rank = 4
+        elif "pending" in c_low or "undoc" in c_low:
+            rank = 5
+        else:
+            rank = 6
+        sid = str(rec_obj.patient_anon_id or "").strip()
+        parts = [int(p) if p.isdigit() else p.lower() for p in _re_final.split(r"(\d+)", sid)]
+        return (rank, c_low, parts)
+
+    _paired = sorted(zip(filtered_records, table_rows), key=_final_cohort_sort_key)
+    filtered_records = [p[0] for p in _paired]
+    table_rows = [p[1] for p in _paired]
+
     df_master = pd.DataFrame(table_rows)
     event = st.dataframe(
         df_master,
@@ -385,6 +413,16 @@ def render_patient_excel_and_drawer(current_user: dict):
             f"**T1 Pre-Spin:** {base.get('timeline1_pre_spin_mins', 'Undocumented')} mins | "
             f"**T2 Cold-Chain:** {rec.cold_chain_transit_mins if rec.cold_chain_transit_mins is not None else 'Undocumented'} mins"
         )
+        if (base.get("operator_indication") or "").strip():
+            st.caption(f"**Attendant / Operator Indication:** {base['operator_indication'].strip()}")
+        extra_summary = base.get("Extra_Tests") or {}
+        if extra_summary.get("stool_test") or extra_summary.get("other_tests"):
+            ex_parts = []
+            if extra_summary.get("stool_test"):
+                ex_parts.append(f"Stool Test: {extra_summary['stool_test']}")
+            if extra_summary.get("other_tests"):
+                ex_parts.append(f"Other: {extra_summary['other_tests']}")
+            st.caption("**Extra / Non-Baseline Tests:** " + " | ".join(ex_parts))
 
         # ---------------------------------------------------------------------
         # A. 10x10 CRYOBOX MATRIX (A1-J10) & SINGLE CRYOVIAL MEASUREMENT SAVER
@@ -804,6 +842,27 @@ def render_patient_excel_and_drawer(current_user: dict):
                     key=f"upd_excl_notes_{rec.patient_anon_id}",
                 )
 
+                st.markdown("**4. Extra / Non-Baseline Tests & Attendant / Operator Indication (Optional)**")
+                ex_t1, ex_t2 = st.columns(2)
+                extra_sec_cur = dict(base.get("Extra_Tests") or {})
+                upd_stool = ex_t1.text_input(
+                    "Stool Test (e.g., FIT / Occult Blood / Calprotectin)",
+                    value=extra_sec_cur.get("stool_test", ""),
+                    key=f"upd_stool_{rec.patient_anon_id}",
+                )
+                upd_other_tests = ex_t2.text_input(
+                    "Other Extra / Non-Baseline Tests & Results",
+                    value=extra_sec_cur.get("other_tests", ""),
+                    key=f"upd_other_tests_{rec.patient_anon_id}",
+                )
+                upd_op_ind = st.text_area(
+                    "Attendant / Lab Operator Indication & Patient Remarks",
+                    value=base.get("operator_indication", ""),
+                    placeholder="e.g., Follow-up 3 months post-op, mild hemolysis noted, physician flagged for priority ctDNA...",
+                    height=80,
+                    key=f"upd_op_ind_{rec.patient_anon_id}",
+                )
+
                 if st.button("Save All Changes to Master Sheet", key=f"btn_upd_params_{rec.patient_anon_id}", type="primary", use_container_width=True):
                     old_id = rec.patient_anon_id
                     clean_new_id = new_anon_id.strip() or old_id
@@ -892,6 +951,13 @@ def render_patient_excel_and_drawer(current_user: dict):
                         base["Imaging"] = img_sec
 
                         base["therapy_negative"] = chk_therapy_neg
+                        extra_save = dict(base.get("Extra_Tests") or {})
+                        extra_save["stool_test"] = upd_stool.strip()
+                        extra_save["other_tests"] = upd_other_tests.strip()
+                        if upd_stool.strip() or upd_other_tests.strip():
+                            extra_save["checked"] = True
+                        base["Extra_Tests"] = extra_save
+                        base["operator_indication"] = upd_op_ind.strip()
                         grid["_baseline_lab_values"] = base
                         rec.aliquot_grid = grid
 
@@ -956,12 +1022,15 @@ def render_patient_excel_and_drawer(current_user: dict):
         for cat_key, cat_label in EVIDENCE_CATEGORIES:
             sec = base.get(cat_key) or {}
             ev_list = sec.get("evidence") or []
-            val_note = sec.get("value") or sec.get("brief") or ""
+            file_notes = sec.get("file_notes") or {}
+            fallback_note = sec.get("value") or sec.get("brief") or ""
             for fpath in ev_list:
+                bname = os.path.basename(fpath) if fpath else ""
+                per_file_note = file_notes.get(fpath) or file_notes.get(bname) or fallback_note or bname
                 tagged_items.append({
                     "tag": cat_label,
                     "cat_key": cat_key,
-                    "value": val_note,
+                    "value": per_file_note,
                     "path": fpath,
                 })
 
@@ -994,6 +1063,10 @@ def render_patient_excel_and_drawer(current_user: dict):
                         if item["path"] in ev_list:
                             ev_list.remove(item["path"])
                         sec["evidence"] = ev_list
+                        fnotes = dict(sec.get("file_notes") or {})
+                        fnotes.pop(item["path"], None)
+                        fnotes.pop(os.path.basename(item["path"]), None)
+                        sec["file_notes"] = fnotes
                         base[item["cat_key"]] = sec
                         grid["_baseline_lab_values"] = base
                         rec.aliquot_grid = grid
@@ -1036,14 +1109,23 @@ def render_patient_excel_and_drawer(current_user: dict):
                 else:
                     
                     dec_pname = render_pii(rec.patient_name, rec.patient_anon_id, current_user) if rec.patient_name else ""
-                    saved_paths = _save_files(u_files, f"{rec.patient_anon_id}_{u_cat_key.lower()}", anon_id=rec.patient_anon_id, patient_name=dec_pname)
+                    import re as _re_lbl
+                    safe_lbl = _re_lbl.sub(r"[^A-Za-z0-9_-]+", "_", u_note.strip())[:40].strip("_") if u_note.strip() else ""
+                    prefix_lbl = f"{rec.patient_anon_id}_{u_cat_key.lower()}" + (f"_{safe_lbl}" if safe_lbl else "")
+                    saved_paths = _save_files(u_files, prefix_lbl, anon_id=rec.patient_anon_id, patient_name=dec_pname)
                     sec = dict(base.get(u_cat_key) or {})
                     existing_ev = list(sec.get("evidence") or [])
                     existing_ev.extend(saved_paths)
                     sec["evidence"] = existing_ev
-                    if u_note.strip():
+                    fnotes = dict(sec.get("file_notes") or {})
+                    for sp in saved_paths:
+                        if u_note.strip():
+                            fnotes[sp] = u_note.strip()
+                            fnotes[os.path.basename(sp)] = u_note.strip()
+                    sec["file_notes"] = fnotes
+                    if u_note.strip() and not sec.get("value"):
                         sec["value"] = u_note.strip()
-                    if u_cat_key in ("Biopsy", "Consent", "Imaging", "Colonoscopy_Endoscopy"):
+                    if u_cat_key in ("Biopsy", "Consent", "Imaging", "Colonoscopy_Endoscopy", "Extra_Tests"):
                         sec["checked"] = True
                     base[u_cat_key] = sec
                     grid["_baseline_lab_values"] = base

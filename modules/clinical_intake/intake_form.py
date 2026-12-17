@@ -365,6 +365,33 @@ def render_intake_form(current_user: dict):
     exclusion_triggered = ex1.checkbox("Exclusion Criterion Triggered?", key=f"excl_chk_v{rev}")
     exclusion_notes = ex2.text_input("Exclusion / Undocumented Parameter Notes", key=f"excl_notes_v{rev}")
 
+    st.markdown("#### Extra / Non-Baseline Tests (Optional ? Does Not Affect QC)")
+    et1, et2, et3 = st.columns([1.2, 1.5, 1.3])
+    stool_test_val = et1.text_input(
+        "Stool Test (Optional)",
+        placeholder="e.g., FIT Negative / Occult Blood +ve",
+        key=f"intake_stool_test_v{rev}",
+    )
+    other_extra_val = et2.text_input(
+        "Other Extra Tests (Optional)",
+        placeholder="e.g., Urine biomarker, genetic panel...",
+        key=f"intake_other_extra_v{rev}",
+    )
+    extra_uploads = et3.file_uploader(
+        "Upload Extra Test Reports",
+        type=["png", "jpg", "jpeg", "pdf"],
+        accept_multiple_files=True,
+        key=f"intake_extra_files_v{rev}",
+    )
+    img_extra = _save_files(extra_uploads, "extra_tests", anon_id=anon_id, patient_name=patient_name) if extra_uploads else []
+
+    operator_indication = st.text_area(
+        "Attendant / Lab Operator Indication & Patient Remarks",
+        placeholder="Write clinical indication, sample condition, follow-up notes, or operator remarks...",
+        height=80,
+        key=f"intake_operator_indication_v{rev}",
+    )
+
     grid_data = default_20_slot_grid()
     baseline_details = {
         "timestamps_undocumented": timestamps_undocumented,
@@ -380,6 +407,15 @@ def render_intake_form(current_user: dict):
         "storage_until_datetime": storage_until_dt.strftime("%Y-%m-%d %H:%M"),
         "storage_duration_days": int(storage_duration_days),
         "therapy_negative": chk_therapy_negative,
+        "operator_indication": operator_indication.strip(),
+        "Extra_Tests": {
+            "checked": bool(stool_test_val.strip() or other_extra_val.strip() or img_extra),
+            "stool_test": stool_test_val.strip(),
+            "other_tests": other_extra_val.strip(),
+            "value": " | ".join([x for x in (stool_test_val.strip(), other_extra_val.strip()) if x]),
+            "evidence": img_extra,
+            "file_notes": {fp: (stool_test_val.strip() or other_extra_val.strip() or os.path.basename(fp)) for fp in img_extra},
+        },
         "Consent": {"checked": chk_consent, "evidence": img_consent},
         "Imaging": {"checked": chk_imaging, "evidence": img_imaging},
         "Colonoscopy_Endoscopy": {"checked": chk_endoscopy, "brief": val_endoscopy, "evidence": img_endoscopy},
