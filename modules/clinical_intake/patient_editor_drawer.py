@@ -588,7 +588,7 @@ def render_patient_excel_and_drawer(current_user: dict):
 
             with st.expander("Edit All Patient Details, Collection & Spin Timestamps, Freezer & Lab Parameters", expanded=True):
                 from datetime import date as _d_cls, time as _t_cls
-                from app.pii_crypto import decrypt_pii, encrypt_pii
+                from app.pii_crypto import encrypt_pii
 
                 st.markdown("**1. Identity, Cohort & Whole-Blood Collection Timestamps**")
                 id1, id2, id3 = st.columns(3)
@@ -597,7 +597,7 @@ def render_patient_excel_and_drawer(current_user: dict):
                     value=rec.patient_anon_id or "",
                     key=f"upd_anon_{rec.patient_anon_id}",
                 )
-                dec_name = decrypt_pii(rec.patient_name) if rec.patient_name else ""
+                dec_name = render_pii(rec.patient_name, rec.patient_anon_id, current_user) if rec.patient_name else ""
                 new_patient_name = id2.text_input(
                     "Patient Full Name",
                     value=dec_name,
@@ -961,8 +961,8 @@ def render_patient_excel_and_drawer(current_user: dict):
                 if not u_files:
                     st.error("Choose at least one image or PDF file first.")
                 else:
-                    from app.pii_crypto import decrypt_pii
-                    dec_pname = decrypt_pii(rec.patient_name) if rec.patient_name else ""
+                    
+                    dec_pname = render_pii(rec.patient_name, rec.patient_anon_id, current_user) if rec.patient_name else ""
                     saved_paths = _save_files(u_files, f"{rec.patient_anon_id}_{u_cat_key.lower()}", anon_id=rec.patient_anon_id, patient_name=dec_pname)
                     sec = dict(base.get(u_cat_key) or {})
                     existing_ev = list(sec.get("evidence") or [])
