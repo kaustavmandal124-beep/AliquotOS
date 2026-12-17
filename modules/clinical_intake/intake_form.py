@@ -216,6 +216,7 @@ def render_intake_form(current_user: dict):
     cohort = c3.selectbox(
         "Patient Cohort",
         ["Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control", "Pending / Undocumented Classification"],
+        format_func=lambda x: "Colorectal (Code: FG)" if x == "Colorectal" else x,
         key=f"intake_cohort_v{rev}",
     )
     age = c4.number_input("Age (Years, 0 = Undocumented)", min_value=0, max_value=120, value=50, key=f"intake_age_v{rev}")

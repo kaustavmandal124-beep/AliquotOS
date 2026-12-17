@@ -229,15 +229,44 @@ def render_patient_excel_and_drawer(current_user: dict):
         placeholder="e.g., A001, G005, Colon, Box-04, Incomplete...",
         key="sheet_quick_search",
     ).strip().lower()
-    cohort_filter = f_col2.selectbox(
-        "Filter by Cohort",
-        ["All Cohorts", "Colon", "Rectal", "Colorectal", "Polyp", "Healthy Control", "Pending / Undocumented Classification"],
+    COHORT_ORDER = {
+        "Colon": 0,
+        "Rectal": 1,
+        "Colorectal": 2,
+        "Polyp": 3,
+        "Healthy Control": 4,
+        "Pending / Undocumented Classification": 5,
+    }
+    COHORT_LABELS = {
+        "All Cohorts": "All Cohorts",
+        "Colon": "Colon",
+        "Rectal": "Rectal",
+        "Colorectal": "Colorectal (FG)",
+        "Polyp": "Polyp",
+        "Healthy Control": "Healthy Control",
+        "Pending / Undocumented Classification": "Pending / Undocumented",
+    }
+
+    cohort_filter = st.radio(
+        "Quick Filter by Cohort",
+        list(COHORT_LABELS.keys()),
+        format_func=lambda x: COHORT_LABELS.get(x, x),
+        horizontal=True,
         key="sheet_cohort_filter",
     )
 
+    import re as _re_sort
+    def _natural_id_key(rec_obj):
+        cohort_rank = COHORT_ORDER.get(rec_obj.cohort or "", 99)
+        sid = str(rec_obj.patient_anon_id or "")
+        parts = [int(p) if p.isdigit() else p.lower() for p in _re_sort.split(r"(\d+)", sid)]
+        return (cohort_rank, parts)
+
+    sorted_records = sorted(records, key=_natural_id_key)
+
     table_rows = []
     filtered_records = []
-    for r in records:
+    for r in sorted_records:
         if cohort_filter != "All Cohorts" and (r.cohort or "") != cohort_filter:
             continue
         aliq = _summarize_aliquots(r.aliquot_grid or {})
@@ -248,7 +277,7 @@ def render_patient_excel_and_drawer(current_user: dict):
         deriv_str = f"Buffy: {aliq['buffy_count']} | Tissue: {aliq['tissue_count']} | cfDNA: {len(lin['cfdna'])} | BS: {len(lin['bisulfite'])}"
         row_dict = {
             "Sample ID": r.patient_anon_id,
-            "Cohort": r.cohort or "-",
+            "Cohort": "Colorectal (FG)" if (r.cohort or "") == "Colorectal" else (r.cohort or "-"),
             "Age / Sex": age_sex,
             "Blood (mL)": round(float(r.blood_volume_ml or 0.0), 1),
             "Plasma Aliquots": plasma_str,
@@ -934,6 +963,26 @@ def render_patient_excel_and_drawer(current_user: dict):
                             )
                 else:
                     st.caption(f"File path recorded: `{item['path']}` (reconnect F:\\ drive if stored externally)")
+                if not visitor_mode:
+                    if st.button(f"Delete This {item['tag']} File", key=f"del_pic_{rec.patient_anon_id}_{idx}", type="secondary"):
+                        sec = dict(base.get(item["cat_key"]) or {})
+                        ev_list = list(sec.get("evidence") or [])
+                        if item["path"] in ev_list:
+                            ev_list.remove(item["path"])
+                        sec["evidence"] = ev_list
+                        base[item["cat_key"]] = sec
+                        grid["_baseline_lab_values"] = base
+                        rec.aliquot_grid = grid
+                        if os.path.exists(item["path"]):
+                            try:
+                                os.remove(item["path"])
+                            except Exception:
+                                pass
+                        db.commit()
+                        backup_after_commit()
+                        log_activity(current_user, "DELETE", "Baseline_Photo", f"Deleted {os.path.basename(item['path'])} from [{item['tag']}] for {rec.patient_anon_id}")
+                        st.success(f"Deleted {os.path.basename(item['path'])}.")
+                        st.rerun()
                 st.divider()
         else:
             st.info("No baseline pictures uploaded yet for this sample. Pinpoint and upload one below.")
