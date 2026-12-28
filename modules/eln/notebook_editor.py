@@ -5,6 +5,9 @@ import shutil
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
+
+_WORD_COMP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "word_component")
+_WORD_COMP = components.declare_component("aliquotos_word_editor", path=_WORD_COMP_DIR)
 from database.models import (
     SessionLocal, ELNEntry, ELNVersionLog, ClinicalIntakeRecord, BioEntity, backup_after_commit
 )
@@ -726,11 +729,96 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_lab
   window.parent.postMessage({{ isStreamlitMessage: true, type: 'streamlit:componentReady', apiVersion: 1 }}, '*');
   window.parent.postMessage({{ isStreamlitMessage: true, type: 'streamlit:setFrameHeight', height: 830 }}, '*');
 </script>
+  <!-- ALIQUOTOS_MD_TABLE_PASTE -->
+  <script>
+  (function () {{
+    function escapeHtml(s) {{
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }}
+
+    function parsePipeRow(line) {{
+      let trimmed = line.trim();
+      if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+      if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+      return trimmed.split('|').map(c => c.trim());
+    }}
+
+    function isSepRow(line) {{
+      const cells = parsePipeRow(line);
+      return cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/.test(c));
+    }}
+
+    function getAlign(cell) {{
+      const c = cell.trim();
+      if (c.startsWith(':') && c.endsWith(':')) return 'center';
+      if (c.endsWith(':')) return 'right';
+      return 'left';
+    }}
+
+    function markdownTableToHtml(raw) {{
+      const lines = raw.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (lines.length < 2) return null;
+      if (!lines[0].includes('|') || !isSepRow(lines[1])) return null;
+
+      const headers = parsePipeRow(lines[0]);
+      const aligns = parsePipeRow(lines[1]).map(getAlign);
+      const bodyLines = lines.slice(2).filter(l => l.includes('|'));
+
+      let html = '<table style="border-collapse:collapse;width:100%;margin:10px 0;font-size:13px;">';
+      html += '<thead><tr>';
+      headers.forEach((h, i) => {{
+        const al = aligns[i] || 'left';
+        html += `<th style="border:1px solid #B8D0D0;background:#E6F2F2;color:#102A2E;padding:6px 10px;text-align:${{al}};font-weight:600;">${{escapeHtml(h)}}</th>`;
+      }});
+      html += '</tr></thead><tbody>';
+
+      bodyLines.forEach((rowLine, rIdx) => {{
+        const cells = parsePipeRow(rowLine);
+        const bg = rIdx % 2 === 1 ? '#F7FBFB' : '#FFFFFF';
+        html += `<tr style="background:${{bg}};">`;
+        headers.forEach((_, i) => {{
+          const al = aligns[i] || 'left';
+          const val = cells[i] !== undefined ? cells[i] : '';
+          html += `<td style="border:1px solid #C8D9D9;padding:6px 10px;text-align:${{al}};">${{escapeHtml(val)}}</td>`;
+        }});
+        html += '</tr>';
+      }});
+
+      html += '</tbody></table><p><br></p>';
+      return html;
+    }}
+
+    document.addEventListener('paste', function (e) {{
+      const target = e.target && e.target.closest ? e.target.closest('[contenteditable="true"]') : null;
+      if (!target) return;
+      const clip = e.clipboardData || window.clipboardData;
+      if (!clip) return;
+      const text = clip.getData('text/plain');
+      if (!text || !text.includes('|')) return;
+
+      const tableHtml = markdownTableToHtml(text);
+      if (!tableHtml) return;
+
+      e.preventDefault();
+      document.execCommand('insertHTML', false, tableHtml);
+      target.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    }});
+  }})();
+  </script>
 </body>
 </html>
 """
 
-    comp_val = components.html(word_html, height=835, scrolling=False)
+    _ver_tag = existing_entry.version_number if existing_entry else 0
+    comp_val = _WORD_COMP(
+        html=word_html,
+        render_key=f"{exp_code}_v{_ver_tag}",
+        height=835,
+        key=f"word_comp_{exp_code}",
+    )
 
     # Parse live synced HTML & templates from the MS Word document canvas
     live_html = init_html
@@ -777,6 +865,9 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_lab
                 experiment_code=exp_code,
                 version_number=existing_entry.version_number,
                 edited_by=f"{entered_by.strip()} ({current_user.get('email')})",
+                change_summary=f"Updated entry v{existing_entry.version_number}: {title_val.strip()[:120]}",
+                protocol_snapshot=live_html or "",
+                notes_snapshot="",
             ))
         else:
             db.add(ELNEntry(
@@ -797,6 +888,9 @@ def render_notebook_editor(current_user: dict, selected_project: str, chosen_lab
                 experiment_code=exp_code,
                 version_number=1,
                 edited_by=f"{entered_by.strip()} ({current_user.get('email')})",
+                change_summary=f"Initial entry v1: {title_val.strip()[:120]}",
+                protocol_snapshot=live_html or "",
+                notes_snapshot="",
             ))
             st.session_state.pop("eln_new_exp_code", None)
 
